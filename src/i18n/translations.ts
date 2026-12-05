@@ -174,6 +174,26 @@ export const VI_TEXT = {
     csvActualMetersCol: 'Cự ly thực tế (m)',
     closeBtn: 'Đóng',
   },
+  loading: {
+    systemBadge: 'UTT · HSR ATP',
+    subtitle: 'Hệ thống mô phỏng giám sát tín hiệu & hãm an toàn ATP',
+    logoAlt: 'Logo Trường Đại học Công nghệ Giao thông Vận tải (UTT)',
+    statusPreparing: 'Đang khởi tạo giao diện Ant Design...',
+    statusLoadingAssets: 'Đang nạp tài nguyên đồ họa & phông chữ...',
+    statusLoadingChart: 'Đang tải mô-đun biểu đồ đường cong hãm...',
+    statusReady: 'Hệ thống đã sẵn sàng',
+    tagLoading: 'Đang tải',
+    tagReady: 'Sẵn sàng',
+    steps: {
+      uiTitle: 'Giao diện & Logo UTT',
+      uiDesc: 'Chủ đề AntD & phông chữ',
+      chartTitle: 'Biểu đồ Đường cong Hãm',
+      chartDesc: 'Nạp mô-đun giám sát ATP',
+      simTitle: 'Mô hình Vật lý 80 cm',
+      simDesc: 'Đồng bộ trạng thái ban đầu',
+    },
+    footerNote: 'Mô hình đường sắt tốc độ cao UTT · Đang chuẩn bị bảng điều khiển',
+  },
 };
 
 export type TranslationPack = typeof VI_TEXT;

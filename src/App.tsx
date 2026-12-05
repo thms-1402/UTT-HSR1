@@ -1,13 +1,74 @@
-import React, { Component, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Component, Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { App as AntdApp, Button, Col, ConfigProvider, Flex, Layout, Result, Row, theme } from 'antd';
 import viVN from 'antd/locale/vi_VN';
-import { BrakingCurveCard } from './components/BrakingCurveCard';
+import logoColourised from '../logo_utt/colourised.png';
+import logoWhite from '../logo_utt/White.png';
 import { ControlDeckPanel } from './components/ControlDeckPanel';
 import { EventLogPanel } from './components/EventLogPanel';
 import { HardwareDrawer } from './components/HardwareDrawer';
+import { LoadingScreen } from './components/LoadingScreen';
 import { SimulationHudPanel } from './components/SimulationHudPanel';
 import { TopControlBar } from './components/TopControlBar';
 import { TrackSchematicPanel } from './components/TrackSchematicPanel';
+
+let brakingCurvePromise: Promise<{
+  default: typeof import('./components/BrakingCurveCard').BrakingCurveCard;
+}> | null = null;
+
+function loadBrakingCurveCard() {
+  if (!brakingCurvePromise) {
+    brakingCurvePromise = import('./components/BrakingCurveCard').then((mod) => ({
+      default: mod.BrakingCurveCard,
+    }));
+  }
+  return brakingCurvePromise;
+}
+
+const LazyBrakingCurveCard = lazy(loadBrakingCurveCard);
+
+const MountSignal: React.FC<{ onMounted: () => void }> = ({ onMounted }) => {
+  useEffect(() => {
+    onMounted();
+  }, [onMounted]);
+  return null;
+};
+
+function preloadImageAsset(src: string, timeoutMs = 1800): Promise<void> {
+  return new Promise((resolve) => {
+    let settled = false;
+    let timerId = 0;
+    const done = () => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timerId);
+      resolve();
+    };
+    timerId = window.setTimeout(done, timeoutMs);
+    const img = new Image();
+    img.onload = () => {
+      if (typeof img.decode === 'function') {
+        img.decode().then(done, done);
+      } else {
+        done();
+      }
+    };
+    img.onerror = done;
+    img.src = src;
+    if (img.complete) {
+      done();
+    }
+  });
+}
+
+function waitForFonts(timeoutMs = 1500): Promise<void> {
+  if (typeof document === 'undefined' || !document.fonts?.ready) {
+    return Promise.resolve();
+  }
+  return Promise.race([
+    document.fonts.ready.then(() => undefined).catch(() => undefined),
+    new Promise<void>((resolve) => window.setTimeout(resolve, timeoutMs)),
+  ]);
+}
 import {
   createIdleInitialState,
   createScenarioState,
@@ -95,9 +156,10 @@ function resolveNextBrakeModeOnAtpChange(
 interface DashboardContentProps {
   isDark: boolean;
   onThemeChange: (dark: boolean) => void;
+  onChartReady: () => void;
 }
 
-const DashboardContent: React.FC<DashboardContentProps> = ({ isDark, onThemeChange }) => {
+const DashboardContent: React.FC<DashboardContentProps> = ({ isDark, onThemeChange, onChartReady }) => {
   const { message } = AntdApp.useApp();
   const { token } = theme.useToken();
   const t = VI_TEXT;
@@ -755,7 +817,10 @@ const DashboardContent: React.FC<DashboardContentProps> = ({ isDark, onThemeChan
             </Col>
 
             <Col xs={24} xl={11}>
-              <BrakingCurveCard t={t} isDark={isDark} sim={sim} evaluation={evaluation} />
+              <Suspense fallback={null}>
+                <LazyBrakingCurveCard t={t} isDark={isDark} sim={sim} evaluation={evaluation} />
+                <MountSignal onMounted={onChartReady} />
+              </Suspense>
             </Col>
           </Row>
 
@@ -779,10 +844,10 @@ const DashboardContent: React.FC<DashboardContentProps> = ({ isDark, onThemeChan
 };
 
 class RootErrorBoundary extends Component<
-  { children: React.ReactNode },
+  { children: React.ReactNode; onError?: () => void },
   { hasError: boolean; errorMsg: string; componentStack: string }
 > {
-  constructor(props: { children: React.ReactNode }) {
+  constructor(props: { children: React.ReactNode; onError?: () => void }) {
     super(props);
     this.state = { hasError: false, errorMsg: '', componentStack: '' };
   }
@@ -793,6 +858,7 @@ class RootErrorBoundary extends Component<
 
   componentDidCatch(error: Error, info: React.ErrorInfo) {
     console.error('ERROR_BOUNDARY_CAUGHT:', error.message, info.componentStack);
+    this.props.onError?.();
     this.setState({ componentStack: info.componentStack ?? '' });
   }
 
@@ -835,12 +901,116 @@ export function App() {
   const [isDark, setIsDark] = useState(false); // Mặc định chế độ Sáng (Light Mode)
   const themeConfig = useMemo(() => getAntdTheme(isDark), [isDark]);
 
+  const [assetsReady, setAssetsReady] = useState(false);
+  const [chartReady, setChartReady] = useState(false);
+  const [minDelayDone, setMinDelayDone] = useState(false);
+  const [percent, setPercent] = useState(16);
+  const [isReady, setIsReady] = useState(false);
+  const [fadingOut, setFadingOut] = useState(false);
+  const [showSplash, setShowSplash] = useState(true);
+
+  const handleChartReady = useCallback(() => {
+    setChartReady(true);
+  }, []);
+
+  const handleBoundaryError = useCallback(() => {
+    setShowSplash(false);
+  }, []);
+
+  // Preload UTT logos, web fonts, lazy ApexCharts bundle, and enforce brief smooth display floor
+  useEffect(() => {
+    let cancelled = false;
+
+    loadBrakingCurveCard().catch(() => {
+      // RootErrorBoundary handles render rejection if Suspense throws
+    });
+
+    Promise.all([
+      preloadImageAsset(logoColourised),
+      preloadImageAsset(logoWhite),
+      waitForFonts(),
+    ]).then(() => {
+      if (!cancelled) {
+        setAssetsReady(true);
+      }
+    });
+
+    const minTimer = window.setTimeout(() => {
+      if (!cancelled) {
+        setMinDelayDone(true);
+      }
+    }, 650);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(minTimer);
+    };
+  }, []);
+
+  // Advance displayed progress cleanly toward current readiness milestone
+  useEffect(() => {
+    if (!showSplash || isReady) return;
+
+    const target = assetsReady && chartReady ? 94 : assetsReady ? 68 : chartReady ? 58 : 38;
+    const intervalId = window.setInterval(() => {
+      setPercent((prev) => {
+        if (prev >= target) return prev;
+        const step = prev < 45 ? 4 : 2;
+        return Math.min(target, prev + step);
+      });
+    }, 60);
+
+    return () => {
+      window.clearInterval(intervalId);
+    };
+  }, [assetsReady, chartReady, isReady, showSplash]);
+
+  // Complete progress to 100%, briefly show Ready state, fade out, then unmount overlay
+  useEffect(() => {
+    if (!assetsReady || !chartReady || !minDelayDone || !showSplash) {
+      return;
+    }
+
+    setPercent(100);
+    setIsReady(true);
+
+    const fadeTimer = window.setTimeout(() => {
+      setFadingOut(true);
+    }, 200);
+
+    const unmountTimer = window.setTimeout(() => {
+      setShowSplash(false);
+    }, 480);
+
+    return () => {
+      window.clearTimeout(fadeTimer);
+      window.clearTimeout(unmountTimer);
+    };
+  }, [assetsReady, chartReady, minDelayDone, showSplash]);
+
   return (
     <ConfigProvider theme={themeConfig} locale={viVN}>
       <AntdApp>
-        <RootErrorBoundary>
-          <DashboardContent isDark={isDark} onThemeChange={setIsDark} />
-        </RootErrorBoundary>
+        {showSplash && (
+          <LoadingScreen
+            t={VI_TEXT}
+            isDark={isDark}
+            assetsReady={assetsReady}
+            chartReady={chartReady}
+            isReady={isReady}
+            fadingOut={fadingOut}
+            percent={percent}
+          />
+        )}
+        <div aria-hidden={showSplash || undefined}>
+          <RootErrorBoundary onError={handleBoundaryError}>
+            <DashboardContent
+              isDark={isDark}
+              onThemeChange={setIsDark}
+              onChartReady={handleChartReady}
+            />
+          </RootErrorBoundary>
+        </div>
       </AntdApp>
     </ConfigProvider>
   );
