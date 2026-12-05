@@ -1,0 +1,388 @@
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  min-height: 100vh;
+  font-family: 'Be Vietnam Pro', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+.hsr-tabular {
+  font-family: 'Be Vietnam Pro', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes hsrDangerPulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(255, 77, 79, 0.35);
+  }
+  50% {
+    box-shadow: 0 0 0 6px rgba(255, 77, 79, 0);
+  }
+}
+
+.hsr-danger-pulse {
+  animation: hsrDangerPulse 1.4s ease-in-out infinite;
+}
+
+.hsr-apex-wrap .apexcharts-canvas .apexcharts-measure-icon.apexcharts-selected,
+.hsr-apex-wrap .apexcharts-canvas .apexcharts-pan-icon.apexcharts-selected,
+.hsr-apex-wrap .apexcharts-canvas .apexcharts-reset-zoom-icon.apexcharts-selected,
+.hsr-apex-wrap .apexcharts-canvas .apexcharts-selection-icon.apexcharts-selected,
+.hsr-apex-wrap .apexcharts-canvas .apexcharts-zoom-icon.apexcharts-selected {
+  background: var(--hsr-accent-bg, rgba(40, 36, 96, 0.12)) !important;
+  color: var(--hsr-accent, #282460) !important;
+}
+
+.hsr-apex-wrap .apexcharts-canvas .apexcharts-selected svg {
+  fill: none !important;
+  stroke: var(--hsr-accent, #282460) !important;
+  color: var(--hsr-accent, #282460) !important;
+}
+
+.hsr-topbar {
+  padding: 10px 20px;
+}
+
+.hsr-topbar-inner {
+  width: 100%;
+  max-width: 1400px;
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.hsr-topbar-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.hsr-topbar-logo {
+  height: 36px;
+  width: auto;
+  max-width: 100%;
+  display: block;
+  object-fit: contain;
+  flex-shrink: 0;
+}
+
+.hsr-topbar-divider {
+  height: 26px;
+  margin: 0;
+  flex-shrink: 0;
+}
+
+.hsr-topbar-title {
+  font-size: 15px;
+  line-height: 1.35;
+  min-width: 0;
+}
+
+.hsr-topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.hsr-main-content {
+  width: 100%;
+  max-width: 1400px;
+  margin: 0 auto;
+  padding: 16px 20px 32px;
+}
+
+.ant-card.hsr-card-wrap-head > .ant-card-head {
+  padding-top: 8px;
+  padding-bottom: 8px;
+}
+
+.ant-card.hsr-card-wrap-head > .ant-card-head > .ant-card-head-wrapper {
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.ant-card.hsr-card-wrap-head > .ant-card-head .ant-card-head-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: normal;
+  overflow: visible;
+  text-overflow: unset;
+}
+
+.ant-card.hsr-card-wrap-head > .ant-card-head .ant-card-extra {
+  margin-inline-start: auto;
+}
+
+@media (max-width: 1120px) {
+  .hsr-topbar {
+    padding: 10px 16px;
+  }
+
+  .hsr-topbar-logo {
+    height: 30px;
+  }
+
+  .hsr-topbar-title {
+    font-size: 13.5px;
+  }
+}
+
+@media (max-width: 767px) {
+  .hsr-topbar-inner {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  .hsr-topbar-brand {
+    flex: none;
+  }
+
+  .hsr-topbar-actions {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .ant-card.hsr-card-wrap-head > .ant-card-head .ant-card-extra {
+    margin-inline-start: 0;
+    width: 100%;
+  }
+}
+
+@media (max-width: 639px) {
+  .hsr-topbar {
+    padding: 10px 12px;
+  }
+
+  .hsr-topbar-logo {
+    height: 28px;
+  }
+
+  .hsr-topbar-title {
+    font-size: 13px;
+  }
+
+  .hsr-main-content {
+    padding: 12px 12px 24px;
+  }
+
+  .ant-alert.hsr-hud-alert {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+
+  .ant-alert.hsr-hud-alert .ant-alert-action {
+    margin-inline-start: 0;
+    width: 100%;
+  }
+}
+
+@media (max-width: 519px) {
+  .hsr-topbar-brand {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+  }
+
+  .hsr-topbar-divider {
+    display: none;
+  }
+}
+
+@keyframes hsrRadialSectorIn {
+  0% {
+    opacity: 0;
+    transform: scale(0);
+  }
+  32% {
+    opacity: 1;
+    transform: scale(0.68);
+  }
+  72% {
+    opacity: 1;
+    transform: scale(1.12);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes hsrRadialSectorOut {
+  0% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  28% {
+    opacity: 1;
+    transform: scale(1.12);
+  }
+  75% {
+    opacity: 0.4;
+    transform: scale(0.32);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(0);
+  }
+}
+
+@keyframes hsrRadialCenterCircleIn {
+  0% {
+    opacity: 0;
+    transform: scale(0.35);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes hsrRadialCenterCircleOut {
+  0% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(0);
+  }
+}
+
+@keyframes hsrRadialCancelIconIn {
+  0% {
+    opacity: 0;
+    transform: scale(0) rotate(-45deg);
+  }
+  70% {
+    opacity: 1;
+    transform: scale(1.12) rotate(6deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+  }
+}
+
+@keyframes hsrRadialCancelIconOut {
+  0% {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(0) rotate(45deg);
+  }
+}
+
+.hsr-radial-sector {
+  position: absolute;
+  inset: 0;
+  width: 260px;
+  height: 260px;
+  transform-origin: 50% 50%;
+  pointer-events: none;
+}
+
+.hsr-radial-sector-btn {
+  position: absolute;
+  inset: 0;
+  width: 260px;
+  height: 260px;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  outline: none;
+  cursor: pointer;
+  transform-origin: 50% 50%;
+  backdrop-filter: blur(12px) saturate(155%);
+  -webkit-backdrop-filter: blur(12px) saturate(155%);
+  transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.16s ease;
+}
+
+.hsr-radial-sector-btn:hover,
+.hsr-radial-sector-btn:focus-visible {
+  transform: scale(1.045);
+}
+
+.hsr-radial-center-wrap {
+  position: absolute;
+  left: 97px;
+  top: 97px;
+  width: 66px;
+  height: 66px;
+  pointer-events: none;
+}
+
+.hsr-radial-center-bg {
+  width: 66px;
+  height: 66px;
+  border-radius: 50%;
+  transform-origin: 50% 50%;
+}
+
+.hsr-radial-center-btn {
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  margin: 0;
+  border-radius: 50%;
+  outline: none;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  backdrop-filter: blur(12px) saturate(155%);
+  -webkit-backdrop-filter: blur(12px) saturate(155%);
+  transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.16s ease, border-color 0.16s ease;
+}
+
+.hsr-radial-center-btn:hover,
+.hsr-radial-center-btn:focus-visible {
+  transform: scale(1.05);
+}
+
+.hsr-radial-cancel-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transform-origin: 50% 50%;
+}
+
+.hsr-radial-menu--open .hsr-radial-sector {
+  animation: hsrRadialSectorIn 360ms cubic-bezier(0.22, 1, 0.36, 1)
+    calc(var(--sector-idx, 0) * 45ms) both;
+}
+
+.hsr-radial-menu--open .hsr-radial-center-bg {
+  animation: hsrRadialCenterCircleIn 240ms ease-out 40ms both;
+}
+
+.hsr-radial-menu--open .hsr-radial-cancel-icon {
+  animation: hsrRadialCancelIconIn 260ms cubic-bezier(0.22, 1, 0.36, 1) 360ms both;
+}
+
+.hsr-radial-menu--closing .hsr-radial-cancel-icon {
+  animation: hsrRadialCancelIconOut 180ms ease-in 0ms both;
+}
+
+.hsr-radial-menu--closing .hsr-radial-sector {
+  animation: hsrRadialSectorOut 320ms cubic-bezier(0.4, 0, 0.7, 1)
+    calc(100ms + var(--sector-idx, 0) * 42ms) both;
+}
+
+.hsr-radial-menu--closing .hsr-radial-center-bg {
+  animation: hsrRadialCenterCircleOut 220ms ease-in 280ms both;
+}

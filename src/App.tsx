@@ -1,0 +1,849 @@
+import React, { Component, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { App as AntdApp, Button, Col, ConfigProvider, Flex, Layout, Result, Row, theme } from 'antd';
+import viVN from 'antd/locale/vi_VN';
+import { BrakingCurveCard } from './components/BrakingCurveCard';
+import { ControlDeckPanel } from './components/ControlDeckPanel';
+import { EventLogPanel } from './components/EventLogPanel';
+import { HardwareDrawer } from './components/HardwareDrawer';
+import { SimulationHudPanel } from './components/SimulationHudPanel';
+import { TopControlBar } from './components/TopControlBar';
+import { TrackSchematicPanel } from './components/TrackSchematicPanel';
+import {
+  createIdleInitialState,
+  createScenarioState,
+  CROSSOVER_END_CM,
+  evaluateSignalling,
+  getOtherTrack,
+  stepSimulation,
+} from './engine/physics';
+import { VI_TEXT } from './i18n/translations';
+import { getAntdTheme } from './theme/antdTheme';
+import type {
+  AutoAtpBrakeMode,
+  BrakeMode,
+  EventLogEntry,
+  ObstacleItem,
+  ObstacleTrack,
+  ScenarioId,
+  SignalAspect,
+  SimulationState,
+  TrackId,
+} from './types/signalling';
+import { playSignallingTone } from './utils/audioAlert';
+
+interface SerialPortLike {
+  open: (options: { baudRate: number }) => Promise<void>;
+  close: () => Promise<void>;
+  readable: ReadableStream<BufferSource> | null;
+  writable: WritableStream<Uint8Array> | null;
+}
+
+function nowTimeStr(): string {
+  return new Date().toLocaleTimeString('vi-VN', { hour12: false });
+}
+
+function makeLogEntry(
+  aspect: SignalAspect,
+  code: string,
+  message: string,
+  speedKmh: number,
+  distanceCm: number | null
+): EventLogEntry {
+  return {
+    id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    timestamp: nowTimeStr(),
+    aspect,
+    code,
+    message,
+    speedKmh,
+    distanceCm,
+  };
+}
+
+function formatTrackName(track: ObstacleTrack): string {
+  if (track === 'both') return 'Cả 2 ray';
+  return track === 1 ? 'Ray 01' : 'Ray 02';
+}
+
+function resolveNextBrakeModeOnAtpChange(
+  state: SimulationState,
+  autoAtp: boolean,
+  autoAtpBrakeMode: AutoAtpBrakeMode
+): BrakeMode {
+  if (!autoAtp) {
+    return state.brakeMode === state.autoAtpBrakeMode ? 'none' : state.brakeMode;
+  }
+  const aspect = evaluateSignalling(state).aspect;
+  if (aspect === 'danger') {
+    return state.currentSpeedKmh > 0 || state.brakeMode !== 'none'
+      ? 'emergency'
+      : state.brakeMode;
+  }
+  if (aspect === 'risk' && autoAtpBrakeMode === 'service') {
+    return state.currentSpeedKmh > 0 ? 'service' : state.brakeMode;
+  }
+  if (
+    aspect === 'risk' &&
+    autoAtpBrakeMode === 'emergency' &&
+    state.brakeMode === 'service'
+  ) {
+    return 'none';
+  }
+  return state.brakeMode;
+}
+
+interface DashboardContentProps {
+  isDark: boolean;
+  onThemeChange: (dark: boolean) => void;
+}
+
+const DashboardContent: React.FC<DashboardContentProps> = ({ isDark, onThemeChange }) => {
+  const { message } = AntdApp.useApp();
+  const { token } = theme.useToken();
+  const t = VI_TEXT;
+
+  const [activeScenario, setActiveScenario] = useState<ScenarioId | null>(null);
+  const [rawSim, setSim] = useState<SimulationState>(() => createIdleInitialState(false));
+  const sim = useMemo(
+    () =>
+      Array.isArray(rawSim.obstacles)
+        ? rawSim
+        : createIdleInitialState(Boolean(rawSim.audioEnabled)),
+    [rawSim]
+  );
+  const [selectedObstacleId, setSelectedObstacleId] = useState<string | null>(null);
+  const [hardwareOpen, setHardwareOpen] = useState(false);
+  const [serialConnected, setSerialConnected] = useState(false);
+  const serialPortRef = useRef<SerialPortLike | null>(null);
+  const serialReaderRef = useRef<ReadableStreamDefaultReader<string> | null>(null);
+
+  const [logs, setLogs] = useState<EventLogEntry[]>([]);
+
+  const evaluation = useMemo(() => evaluateSignalling(sim), [sim]);
+  const prevAspectRef = useRef<SignalAspect>(evaluation.aspect);
+  const prevCollisionRef = useRef<boolean>(sim.collisionOccurred);
+  const prevTrackRef = useRef<TrackId>(sim.trainTrack);
+  const prevBrakeModeRef = useRef<BrakeMode>(sim.brakeMode);
+  const skipNextBrakeLogRef = useRef<boolean>(false);
+  const latestSimRef = useRef<SimulationState>(sim);
+  latestSimRef.current = sim;
+
+  const appendLog = useCallback((entry: EventLogEntry) => {
+    setLogs((prev) => [entry, ...prev].slice(0, 60));
+  }, []);
+
+  useEffect(() => {
+    if (!sim.running) return;
+    let lastTime = performance.now();
+    let frameId = 0;
+
+    const tick = (now: number) => {
+      const dtSec = Math.min(0.08, Math.max(0.005, (now - lastTime) / 1000));
+      lastTime = now;
+      setSim((prev) => stepSimulation(prev, dtSec));
+      frameId = window.requestAnimationFrame(tick);
+    };
+
+    frameId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(frameId);
+  }, [sim.running]);
+
+  const latestAspectInfoRef = useRef({
+    aspect: evaluation.aspect,
+    distanceCm: evaluation.distanceToObstacleCm,
+    speedKmh: sim.currentSpeedKmh,
+    audioEnabled: sim.audioEnabled,
+    autoAtp: sim.autoAtp,
+    autoAtpBrakeMode: sim.autoAtpBrakeMode,
+  });
+  latestAspectInfoRef.current = {
+    aspect: evaluation.aspect,
+    distanceCm: evaluation.distanceToObstacleCm,
+    speedKmh: sim.currentSpeedKmh,
+    audioEnabled: sim.audioEnabled,
+    autoAtp: sim.autoAtp,
+    autoAtpBrakeMode: sim.autoAtpBrakeMode,
+  };
+
+  useEffect(() => {
+    if (prevAspectRef.current !== evaluation.aspect) {
+      prevAspectRef.current = evaluation.aspect;
+
+      const { audioEnabled, speedKmh, distanceCm } = latestAspectInfoRef.current;
+      playSignallingTone(evaluation.aspect, audioEnabled);
+
+      const codeMap: Record<SignalAspect, string> = {
+        safe: 'DEN-XANH',
+        risk: 'DEN-VANG',
+        danger: 'DEN-DO',
+      };
+      const msgMap: Record<SignalAspect, string> = {
+        safe: 'Tín hiệu chuyển XANH (An toàn) - Đường ray thông thoáng',
+        risk: 'Tín hiệu chuyển VÀNG (Nguy cơ) - Phát hiện vật cản phía trước',
+        danger: 'CẢNH BÁO NGUY HIỂM (Đèn Đỏ) - Đề xuất hãm tàu',
+      };
+
+      appendLog(
+        makeLogEntry(
+          evaluation.aspect,
+          codeMap[evaluation.aspect],
+          msgMap[evaluation.aspect],
+          speedKmh,
+          distanceCm
+        )
+      );
+    }
+  }, [evaluation.aspect, appendLog]);
+
+  useEffect(() => {
+    if (!prevCollisionRef.current && sim.collisionOccurred) {
+      prevCollisionRef.current = true;
+      appendLog(
+        makeLogEntry(
+          'danger',
+          'VA-CHAM',
+          'Cảnh báo: Tàu chạm ngưỡng vị trí vật cản trên đường ray',
+          0,
+          0
+        )
+      );
+    } else if (!sim.collisionOccurred) {
+      prevCollisionRef.current = false;
+    }
+  }, [sim.collisionOccurred, appendLog]);
+
+  useEffect(() => {
+    if (prevTrackRef.current !== sim.trainTrack) {
+      prevTrackRef.current = sim.trainTrack;
+      const { aspect, speedKmh, distanceCm } = latestAspectInfoRef.current;
+      appendLog(
+        makeLogEntry(
+          aspect,
+          'CHUYEN-RAY',
+          `Tàu đã chuyển sang Ray 0${sim.trainTrack}`,
+          speedKmh,
+          distanceCm
+        )
+      );
+    }
+  }, [sim.trainTrack, appendLog]);
+
+  useEffect(() => {
+    if (prevBrakeModeRef.current !== sim.brakeMode) {
+      const prevMode = prevBrakeModeRef.current;
+      prevBrakeModeRef.current = sim.brakeMode;
+      if (skipNextBrakeLogRef.current) {
+        skipNextBrakeLogRef.current = false;
+        return;
+      }
+      if (
+        sim.brakeMode !== 'none' &&
+        (prevMode === 'none' || (prevMode === 'service' && sim.brakeMode === 'emergency'))
+      ) {
+        const { aspect, speedKmh, distanceCm, autoAtp } = latestAspectInfoRef.current;
+        const label = sim.brakeMode === 'service' ? 'Hãm thường' : 'Hãm khẩn cấp';
+        appendLog(
+          makeLogEntry(
+            sim.brakeMode === 'emergency' ? 'danger' : aspect === 'risk' ? 'risk' : 'danger',
+            sim.brakeMode === 'service' ? 'HAM-THUONG' : 'HAM-KHAN',
+            autoAtp ? `Tự động hãm kích hoạt ${label}` : `Đã kích hoạt ${label}`,
+            speedKmh,
+            distanceCm
+          )
+        );
+      }
+    }
+  }, [sim.brakeMode, appendLog]);
+
+  const handleDeselectScenario = useCallback(() => {
+    const current = latestSimRef.current;
+    const idle = createIdleInitialState(current.audioEnabled, {
+      autoAtp: current.autoAtp,
+      autoAtpBrakeMode: current.autoAtpBrakeMode,
+    });
+    const nextEval = evaluateSignalling(idle);
+    prevAspectRef.current = nextEval.aspect;
+    prevTrackRef.current = idle.trainTrack;
+    prevBrakeModeRef.current = idle.brakeMode;
+    skipNextBrakeLogRef.current = false;
+    setActiveScenario(null);
+    setSelectedObstacleId(null);
+    setSim(idle);
+  }, []);
+
+  const applyScenario = useCallback(
+    (id: ScenarioId, useDefaultAtp = false) => {
+      const current = latestSimRef.current;
+      const nextState = createScenarioState(
+        id,
+        current.audioEnabled,
+        useDefaultAtp
+          ? { autoAtp: true, autoAtpBrakeMode: 'service' }
+          : {
+              autoAtp: current.autoAtp,
+              autoAtpBrakeMode: current.autoAtpBrakeMode,
+            }
+      );
+      const nextEval = evaluateSignalling(nextState);
+      prevAspectRef.current = nextEval.aspect;
+      prevTrackRef.current = nextState.trainTrack;
+      prevBrakeModeRef.current = nextState.brakeMode;
+      skipNextBrakeLogRef.current = false;
+
+      setSelectedObstacleId(nextState.obstacles[0]?.id ?? null);
+      setSim(nextState);
+      setActiveScenario(id);
+      appendLog(
+        makeLogEntry(
+          nextEval.aspect,
+          'KICH-BAN',
+          `Kích hoạt kịch bản: ${t.scenarios[id].title}`,
+          nextState.currentSpeedKmh,
+          nextEval.distanceToObstacleCm
+        )
+      );
+    },
+    [appendLog, t.scenarios]
+  );
+
+  const handleSelectScenario = useCallback(
+    (id: ScenarioId) => {
+      if (activeScenario === id) {
+        handleDeselectScenario();
+        return;
+      }
+      applyScenario(id, true);
+    },
+    [activeScenario, applyScenario, handleDeselectScenario]
+  );
+
+  const handleToggleRun = useCallback(() => {
+    setSim((prev) => {
+      const stoppedAtEndOrCollision = prev.collisionOccurred || prev.trainPositionCm >= 79;
+      const stoppedByBrake = prev.brakeMode !== 'none' && prev.currentSpeedKmh <= 0.1;
+      const currentEval = evaluateSignalling(prev);
+      if (
+        !prev.running &&
+        (stoppedAtEndOrCollision ||
+          (stoppedByBrake &&
+            (currentEval.aspect === 'danger' || currentEval.aspect === 'risk')))
+      ) {
+        return {
+          ...prev,
+          running: true,
+          trainPositionCm: 0,
+          currentSpeedKmh: 0,
+          brakeMode: 'none',
+          collisionOccurred: false,
+          riskActive: false,
+          dangerActive: false,
+          trailPoints: [],
+        };
+      }
+      if (!prev.running && stoppedByBrake) {
+        return {
+          ...prev,
+          running: true,
+          brakeMode: 'none',
+          collisionOccurred: false,
+          riskActive: false,
+          dangerActive: false,
+        };
+      }
+      return { ...prev, running: !prev.running };
+    });
+  }, []);
+
+  const handleReset = useCallback(() => {
+    if (activeScenario) {
+      applyScenario(activeScenario, false);
+      setLogs([]);
+      return;
+    }
+    handleDeselectScenario();
+    setLogs([]);
+  }, [activeScenario, applyScenario, handleDeselectScenario]);
+
+  const handleToggleAudio = useCallback(() => {
+    setSim((prev) => ({ ...prev, audioEnabled: !prev.audioEnabled }));
+  }, []);
+
+  const handleOpenHardware = useCallback(() => {
+    setHardwareOpen(true);
+  }, []);
+
+  const handleSpeedChange = useCallback((spd: number) => {
+    setActiveScenario(null);
+    setSim((prev) => ({
+      ...prev,
+      targetSpeedKmh: spd,
+      brakeMode: 'none',
+      riskActive: false,
+      dangerActive: false,
+    }));
+  }, []);
+
+  const handleTrainPosChange = useCallback((cm: number) => {
+    setActiveScenario(null);
+    setSim((prev) => {
+      let nextTrack = prev.trainTrack;
+      if (prev.crossoverClosed) {
+        if (prev.trainPositionCm < CROSSOVER_END_CM && cm >= CROSSOVER_END_CM) {
+          nextTrack = getOtherTrack(prev.trainTrack);
+        } else if (prev.trainPositionCm >= CROSSOVER_END_CM && cm < CROSSOVER_END_CM) {
+          nextTrack = getOtherTrack(prev.trainTrack);
+        }
+      }
+      return {
+        ...prev,
+        trainTrack: nextTrack,
+        trainPositionCm: cm,
+        collisionOccurred: false,
+        riskActive: false,
+        dangerActive: false,
+        trailPoints:
+          cm < prev.trainPositionCm - 0.5 || cm <= 0.1
+            ? []
+            : prev.trailPoints,
+      };
+    });
+  }, []);
+
+  const handleTrainTrackChange = useCallback((track: TrackId) => {
+    setActiveScenario(null);
+    setSim((prev) => ({
+      ...prev,
+      trainTrack: track,
+      collisionOccurred: false,
+      riskActive: false,
+      dangerActive: false,
+    }));
+  }, []);
+
+  const handleAutoAtpConfigChange = useCallback(
+    (autoAtp: boolean, autoAtpBrakeMode: AutoAtpBrakeMode) => {
+      const current = latestSimRef.current;
+      const currentEval = evaluateSignalling(current);
+      const nextBrakeMode = resolveNextBrakeModeOnAtpChange(
+        current,
+        autoAtp,
+        autoAtpBrakeMode
+      );
+
+      if (current.brakeMode === 'none' && nextBrakeMode !== 'none') {
+        skipNextBrakeLogRef.current = true;
+      }
+
+      setSim((prev) => ({
+        ...prev,
+        autoAtp,
+        autoAtpBrakeMode,
+        brakeMode: resolveNextBrakeModeOnAtpChange(prev, autoAtp, autoAtpBrakeMode),
+      }));
+      appendLog(
+        makeLogEntry(
+          currentEval.aspect,
+          'ATP-CFG',
+          autoAtp
+            ? `Bật tự động hãm (${
+                autoAtpBrakeMode === 'service' ? 'Hãm thường' : 'Hãm khẩn cấp'
+              })`
+            : 'Đã tắt chế độ Tự động hãm',
+          current.currentSpeedKmh,
+          currentEval.distanceToObstacleCm
+        )
+      );
+    },
+    [appendLog]
+  );
+
+  const handleLoopModeChange = useCallback((loopMode: boolean) => {
+    setSim((prev) => ({ ...prev, loopMode }));
+  }, []);
+
+  const handleSetBrake = (mode: BrakeMode) => {
+    if (sim.brakeMode === 'none' && mode !== 'none') {
+      skipNextBrakeLogRef.current = true;
+    }
+    setSim((prev) => ({
+      ...prev,
+      brakeMode: mode,
+      running: mode !== 'none' ? true : prev.running,
+      riskActive: mode === 'none' ? false : prev.riskActive,
+      dangerActive: mode === 'none' ? false : prev.dangerActive,
+    }));
+    appendLog(
+      makeLogEntry(
+        mode === 'none' ? evaluation.aspect : mode === 'service' ? 'risk' : 'danger',
+        mode === 'emergency' ? 'HAM-KHAN' : mode === 'service' ? 'HAM-THUONG' : 'NHA-PHANH',
+        mode === 'emergency'
+          ? 'Đã kích hoạt Hãm khẩn cấp'
+          : mode === 'service'
+          ? 'Đã kích hoạt Hãm thường'
+          : 'Đã nhả phanh tàu',
+        sim.currentSpeedKmh,
+        evaluation.distanceToObstacleCm
+      )
+    );
+  };
+
+  const handleAddObstacle = (track: ObstacleTrack, positionCm: number) => {
+    setActiveScenario(null);
+    const id = `obs-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+    const selectedTemplate = sim.obstacles.find((o) => o.id === selectedObstacleId);
+    const newObs: ObstacleItem = {
+      id,
+      track,
+      positionCm,
+      type: selectedTemplate?.type ?? 'tree',
+    };
+    setSelectedObstacleId(id);
+    setSim((prev) => ({
+      ...prev,
+      collisionOccurred: false,
+      riskActive: false,
+      dangerActive: false,
+      obstacles: [...prev.obstacles, newObs],
+    }));
+    appendLog(
+      makeLogEntry(
+        'risk',
+        'THEM-VC',
+        `Thêm vật cản tại ${positionCm.toFixed(1)} cm (${formatTrackName(track)})`,
+        sim.currentSpeedKmh,
+        Math.max(0, positionCm - sim.trainPositionCm)
+      )
+    );
+  };
+
+  const handleMoveObstacle = (
+    id: string,
+    track: ObstacleTrack,
+    positionCm: number
+  ) => {
+    setActiveScenario(null);
+    setSim((prev) => ({
+      ...prev,
+      collisionOccurred: false,
+      riskActive: false,
+      dangerActive: false,
+      obstacles: prev.obstacles.map((obs) =>
+        obs.id === id ? { ...obs, track, positionCm } : obs
+      ),
+    }));
+  };
+
+  const handleUpdateObstacle = (
+    id: string,
+    patch: Partial<Omit<ObstacleItem, 'id'>>
+  ) => {
+    setActiveScenario(null);
+    setSim((prev) => ({
+      ...prev,
+      collisionOccurred: false,
+      riskActive: false,
+      dangerActive: false,
+      obstacles: prev.obstacles.map((obs) =>
+        obs.id === id ? { ...obs, ...patch } : obs
+      ),
+    }));
+  };
+
+  const handleRemoveObstacle = (id: string) => {
+    setActiveScenario(null);
+    setSim((prev) => {
+      const remaining = prev.obstacles.filter((obs) => obs.id !== id);
+      if (selectedObstacleId === id) {
+        setSelectedObstacleId(remaining[0]?.id ?? null);
+      }
+      return {
+        ...prev,
+        collisionOccurred: false,
+        riskActive: false,
+        dangerActive: false,
+        obstacles: remaining,
+      };
+    });
+  };
+
+  const handleClearAllObstacles = () => {
+    setActiveScenario(null);
+    setSelectedObstacleId(null);
+    setSim((prev) => ({
+      ...prev,
+      collisionOccurred: false,
+      riskActive: false,
+      dangerActive: false,
+      obstacles: [],
+    }));
+    appendLog(
+      makeLogEntry(
+        'safe',
+        'XOA-VC',
+        'Đã xóa tất cả vật cản khỏi đường ray',
+        sim.currentSpeedKmh,
+        null
+      )
+    );
+  };
+
+  const serialSupported =
+    typeof navigator !== 'undefined' && 'serial' in navigator;
+
+  const handleConnectSerial = async () => {
+    try {
+      const nav = navigator as unknown as {
+        serial?: { requestPort: () => Promise<SerialPortLike> };
+      };
+      if (!nav.serial) {
+        message.warning(t.hardware.serialUnsupported);
+        return;
+      }
+      const port = await nav.serial.requestPort();
+      await port.open({ baudRate: 115200 });
+      serialPortRef.current = port;
+      setSerialConnected(true);
+      message.success(t.hardware.serialConnected);
+
+      if (port.readable) {
+        const decoder = new TextDecoderStream();
+        void port.readable.pipeTo(decoder.writable);
+        const reader = decoder.readable.getReader();
+        serialReaderRef.current = reader;
+
+        let buffer = '';
+        void (async () => {
+          try {
+            while (true) {
+              const { value, done } = await reader.read();
+              if (done) break;
+              if (value) {
+                buffer += value;
+                const lines = buffer.split('\n');
+                buffer = lines.pop() ?? '';
+                for (const line of lines) {
+                  try {
+                    const parsed = JSON.parse(line.trim()) as {
+                      speed_kmh?: number;
+                      train_cm?: number;
+                      obstacle_cm?: number;
+                      obstacle_active?: boolean;
+                    };
+                    setSim((prev) => {
+                      let nextObstacles = prev.obstacles;
+                      if (parsed.obstacle_active === false) {
+                        nextObstacles = [];
+                      } else if (typeof parsed.obstacle_cm === 'number') {
+                        if (prev.obstacles.length === 0) {
+                          nextObstacles = [
+                            {
+                              id: 'serial-1',
+                              track: 1,
+                              positionCm: parsed.obstacle_cm,
+                              type: 'tree',
+                            },
+                          ];
+                        } else {
+                          nextObstacles = prev.obstacles.map((o, i) =>
+                            i === 0 ? { ...o, positionCm: parsed.obstacle_cm! } : o
+                          );
+                        }
+                      }
+                      return {
+                        ...prev,
+                        currentSpeedKmh:
+                          typeof parsed.speed_kmh === 'number'
+                            ? parsed.speed_kmh
+                            : prev.currentSpeedKmh,
+                        trainPositionCm:
+                          typeof parsed.train_cm === 'number'
+                            ? parsed.train_cm
+                            : prev.trainPositionCm,
+                        obstacles: nextObstacles,
+                      };
+                    });
+                  } catch {
+                    // Bỏ qua dòng dữ liệu không hợp lệ
+                  }
+                }
+              }
+            }
+          } catch {
+            // Luồng dữ liệu đã đóng
+          }
+        })();
+      }
+    } catch {
+      message.info(t.hardware.serialDisconnected);
+    }
+  };
+
+  const handleDisconnectSerial = async () => {
+    try {
+      await serialReaderRef.current?.cancel();
+      await serialPortRef.current?.close();
+    } catch {
+      // Bỏ qua lỗi khi đóng cổng
+    } finally {
+      serialReaderRef.current = null;
+      serialPortRef.current = null;
+      setSerialConnected(false);
+    }
+  };
+
+  return (
+    <Layout style={{ minHeight: '100vh', background: token.colorBgLayout }}>
+      <TopControlBar
+        t={t}
+        isDark={isDark}
+        onThemeChange={onThemeChange}
+        sim={sim}
+        serialConnected={serialConnected}
+        onToggleRun={handleToggleRun}
+        onReset={handleReset}
+        onToggleAudio={handleToggleAudio}
+        onOpenHardware={handleOpenHardware}
+      />
+
+      <Layout.Content className="hsr-main-content">
+        <Flex vertical gap={16}>
+          <SimulationHudPanel
+            t={t}
+            sim={sim}
+            evaluation={evaluation}
+            onSetBrake={handleSetBrake}
+          />
+
+          <TrackSchematicPanel
+            t={t}
+            isDark={isDark}
+            sim={sim}
+            evaluation={evaluation}
+            selectedObstacleId={selectedObstacleId}
+            onSelectObstacle={setSelectedObstacleId}
+            onTrainTrackChange={handleTrainTrackChange}
+            onSpeedChange={handleSpeedChange}
+            onTrainPosChange={handleTrainPosChange}
+            onAddObstacle={handleAddObstacle}
+            onMoveObstacle={handleMoveObstacle}
+            onUpdateObstacle={handleUpdateObstacle}
+            onRemoveObstacle={handleRemoveObstacle}
+            onClearAllObstacles={handleClearAllObstacles}
+            onToggleCrossover={(closed) => {
+              setActiveScenario(null);
+              setSim((prev) => ({
+                ...prev,
+                crossoverClosed: closed,
+                collisionOccurred: false,
+                riskActive: false,
+                dangerActive: false,
+              }));
+            }}
+          />
+
+          <Row gutter={[16, 16]} align="stretch">
+            <Col xs={24} xl={13}>
+              <ControlDeckPanel
+                t={t}
+                sim={sim}
+                activeScenario={activeScenario}
+                onSelectScenario={handleSelectScenario}
+                onDeselectScenario={handleDeselectScenario}
+                onAutoAtpConfigChange={handleAutoAtpConfigChange}
+                onLoopModeChange={handleLoopModeChange}
+              />
+            </Col>
+
+            <Col xs={24} xl={11}>
+              <BrakingCurveCard t={t} isDark={isDark} sim={sim} evaluation={evaluation} />
+            </Col>
+          </Row>
+
+          <EventLogPanel t={t} logs={logs} onClear={() => setLogs([])} />
+        </Flex>
+      </Layout.Content>
+
+      <HardwareDrawer
+        open={hardwareOpen}
+        onClose={() => setHardwareOpen(false)}
+        t={t}
+        sim={sim}
+        evaluation={evaluation}
+        serialSupported={serialSupported}
+        serialConnected={serialConnected}
+        onConnectSerial={handleConnectSerial}
+        onDisconnectSerial={handleDisconnectSerial}
+      />
+    </Layout>
+  );
+};
+
+class RootErrorBoundary extends Component<
+  { children: React.ReactNode },
+  { hasError: boolean; errorMsg: string; componentStack: string }
+> {
+  constructor(props: { children: React.ReactNode }) {
+    super(props);
+    this.state = { hasError: false, errorMsg: '', componentStack: '' };
+  }
+
+  static getDerivedStateFromError(error: Error) {
+    return { hasError: true, errorMsg: error.message };
+  }
+
+  componentDidCatch(error: Error, info: React.ErrorInfo) {
+    console.error('ERROR_BOUNDARY_CAUGHT:', error.message, info.componentStack);
+    this.setState({ componentStack: info.componentStack ?? '' });
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div style={{ padding: 48 }}>
+          <Result
+            status="error"
+            title="Giao diện gặp sự cố cập nhật trạng thái"
+            subTitle={
+              <div>
+                <div>{this.state.errorMsg}</div>
+                {this.state.componentStack && (
+                  <pre style={{ textAlign: 'left', fontSize: 12, marginTop: 12, whiteSpace: 'pre-wrap' }}>
+                    {this.state.componentStack}
+                  </pre>
+                )}
+              </div>
+            }
+            extra={
+              <Button
+                type="primary"
+                onClick={() =>
+                  this.setState({ hasError: false, errorMsg: '', componentStack: '' })
+                }
+              >
+                Khôi phục giao diện
+              </Button>
+            }
+          />
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+export function App() {
+  const [isDark, setIsDark] = useState(false); // Mặc định chế độ Sáng (Light Mode)
+  const themeConfig = useMemo(() => getAntdTheme(isDark), [isDark]);
+
+  return (
+    <ConfigProvider theme={themeConfig} locale={viVN}>
+      <AntdApp>
+        <RootErrorBoundary>
+          <DashboardContent isDark={isDark} onThemeChange={setIsDark} />
+        </RootErrorBoundary>
+      </AntdApp>
+    </ConfigProvider>
+  );
+}
+
+export default App;
