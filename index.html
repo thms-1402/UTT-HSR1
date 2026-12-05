@@ -29,88 +29,66 @@
         }
         .hsr-boot-card {
           width: 100%;
-          max-width: 580px;
+          max-width: 520px;
           background: #ffffff;
           border: 1px solid #f0f0f0;
           border-radius: 8px;
-          box-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.03), 0 1px 6px -1px rgba(0, 0, 0, 0.02), 0 2px 4px 0 rgba(0, 0, 0, 0.02);
-          overflow: hidden;
-        }
-        .hsr-boot-head {
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          padding: 14px 24px;
-          border-bottom: 1px solid #f0f0f0;
-        }
-        .hsr-boot-brand {
-          display: flex;
-          align-items: center;
-          gap: 10px;
-          font-size: 13px;
-          font-weight: 600;
-          letter-spacing: 0.4px;
-        }
-        .hsr-boot-dot-accent {
-          width: 8px;
-          height: 8px;
-          border-radius: 50%;
-          background: #282460;
-        }
-        .hsr-boot-tag {
-          font-size: 12px;
-          line-height: 20px;
-          padding: 0 8px;
-          border-radius: 4px;
-          color: #282460;
-          background: #f1f0f8;
-          border: 1px solid #c0bddc;
-        }
-        .hsr-boot-body {
-          padding: 24px;
-          display: flex;
-          flex-direction: column;
-          gap: 16px;
-        }
-        .hsr-boot-banner {
-          padding: 20px 24px;
-          border-radius: 8px;
-          background: #f1f0f8;
-          border: 1px solid #c0bddc;
+          box-shadow: 0 6px 16px 0 rgba(0, 0, 0, 0.08), 0 3px 6px -4px rgba(0, 0, 0, 0.12), 0 9px 28px 8px rgba(0, 0, 0, 0.05);
+          padding: 28px 28px 26px;
+          box-sizing: border-box;
           display: flex;
           flex-direction: column;
           align-items: center;
-          justify-content: center;
-          gap: 10px;
-          text-align: center;
+          gap: 18px;
         }
         .hsr-boot-logo {
           width: 100%;
-          max-width: 420px;
-          height: 68px;
+          max-width: 400px;
+          height: 64px;
           object-fit: contain;
           display: block;
         }
         .hsr-boot-title {
-          font-size: 15px;
+          font-family: 'Be Vietnam Pro', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+          font-size: 16px;
           font-weight: 700;
           color: rgba(0, 0, 0, 0.88);
-          line-height: 1.4;
+          line-height: 1.45;
           text-align: center;
+        }
+        .hsr-boot-divider {
+          width: 100%;
+          height: 1px;
+          background: rgba(5, 5, 5, 0.06);
+          margin: 2px 0;
+        }
+        .hsr-boot-progress-wrap {
+          width: 100%;
+          display: flex;
+          flex-direction: column;
+          gap: 10px;
         }
         .hsr-boot-status {
           display: flex;
           align-items: center;
-          gap: 12px;
+          gap: 10px;
+          font-family: 'Be Vietnam Pro', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
           font-size: 14px;
           font-weight: 600;
+        }
+        .hsr-boot-spin-box {
+          width: 24px;
+          height: 24px;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          flex-shrink: 0;
         }
         .hsr-boot-spin {
           position: relative;
           width: 20px;
           height: 20px;
           display: inline-block;
-          flex-shrink: 0;
           animation: hsrBootRotate 1.2s infinite linear;
         }
         .hsr-boot-spin i {
@@ -156,25 +134,19 @@
       </style>
       <div class="hsr-boot-splash" role="status" aria-live="polite">
         <div class="hsr-boot-card">
-          <div class="hsr-boot-head">
-            <div class="hsr-boot-brand">
-              <span class="hsr-boot-dot-accent" aria-hidden="true"></span>
-              <span>UTT · HSR ATP</span>
-            </div>
-            <span class="hsr-boot-tag">Đang khởi tạo</span>
-          </div>
-          <div class="hsr-boot-body">
-            <div class="hsr-boot-banner">
-              <img
-                class="hsr-boot-logo"
-                src="./logo_utt/colourised.png"
-                alt="Logo Trường Đại học Công nghệ Giao thông Vận tải (UTT)"
-              />
-            </div>
-            <div class="hsr-boot-title">MÔ HÌNH CẢNH BÁO AN TOÀN CHẠY TÀU ĐƯỜNG SẮT TỐC ĐỘ CAO</div>
+          <img
+            class="hsr-boot-logo"
+            src="./logo_utt/colourised.png"
+            alt="Logo Trường Đại học Công nghệ Giao thông Vận tải (UTT)"
+          />
+          <div class="hsr-boot-title">MÔ HÌNH CẢNH BÁO AN TOÀN CHẠY TÀU ĐƯỜNG SẮT TỐC ĐỘ CAO</div>
+          <div class="hsr-boot-divider" aria-hidden="true"></div>
+          <div class="hsr-boot-progress-wrap">
             <div class="hsr-boot-status">
-              <span class="hsr-boot-spin" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
-              <span>Đang tải ứng dụng Ant Design...</span>
+              <span class="hsr-boot-spin-box" aria-hidden="true">
+                <span class="hsr-boot-spin"><i></i><i></i><i></i><i></i></span>
+              </span>
+              <span>Đang khởi tạo giao diện...</span>
             </div>
             <div class="hsr-boot-rail" aria-hidden="true">
               <div class="hsr-boot-bar"></div>

@@ -64,8 +64,14 @@ function waitForFonts(timeoutMs = 1500): Promise<void> {
   if (typeof document === 'undefined' || !document.fonts?.ready) {
     return Promise.resolve();
   }
+  const fontLoads = [
+    document.fonts.load('400 14px "Be Vietnam Pro"'),
+    document.fonts.load('600 14px "Be Vietnam Pro"'),
+    document.fonts.load('700 16px "Be Vietnam Pro"'),
+    document.fonts.ready,
+  ];
   return Promise.race([
-    document.fonts.ready.then(() => undefined).catch(() => undefined),
+    Promise.allSettled(fontLoads).then(() => undefined),
     new Promise<void>((resolve) => window.setTimeout(resolve, timeoutMs)),
   ]);
 }
