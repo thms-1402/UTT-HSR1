@@ -2,7 +2,6 @@ import React from 'react';
 import {
   CheckCircleFilled,
   CheckCircleOutlined,
-  LoadingOutlined,
   SyncOutlined,
 } from '@ant-design/icons';
 import {
@@ -36,15 +35,12 @@ export interface LoadingScreenProps {
 function getStepStatus(
   done: boolean,
   active: boolean,
-): Pick<LoadingStepItem, 'status' | 'icon'> {
+): Pick<LoadingStepItem, 'status'> {
   if (done) {
     return { status: 'finish' };
   }
   if (active) {
-    return {
-      status: 'process',
-      icon: <LoadingOutlined />,
-    };
+    return { status: 'process' };
   }
   return { status: 'wait' };
 }
@@ -60,31 +56,35 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
 }) => {
   const { token } = theme.useToken();
 
+  const step1Done = assetsReady;
+  const step2Done = assetsReady && chartReady;
+  const step3Done = assetsReady && chartReady && isReady;
+
   const statusText = isReady
     ? t.loading.statusReady
-    : !assetsReady
+    : !step1Done
       ? t.loading.statusLoadingAssets
-      : !chartReady
+      : !step2Done
         ? t.loading.statusLoadingChart
         : t.loading.statusPreparing;
 
-  const currentStep = isReady ? 2 : chartReady ? 2 : assetsReady ? 1 : 0;
+  const currentStep = step3Done ? 2 : step2Done ? 2 : step1Done ? 1 : 0;
 
   const stepItems: LoadingStepItem[] = [
     {
       title: t.loading.steps.uiTitle,
       content: t.loading.steps.uiDesc,
-      ...getStepStatus(assetsReady, !assetsReady),
+      ...getStepStatus(step1Done, !step1Done),
     },
     {
       title: t.loading.steps.chartTitle,
       content: t.loading.steps.chartDesc,
-      ...getStepStatus(chartReady, assetsReady && !chartReady),
+      ...getStepStatus(step2Done, step1Done && !step2Done),
     },
     {
       title: t.loading.steps.simTitle,
       content: t.loading.steps.simDesc,
-      ...getStepStatus(isReady, chartReady && !isReady),
+      ...getStepStatus(step3Done, step2Done && !step3Done),
     },
   ];
 
@@ -255,6 +255,7 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
           >
             <Steps
               size="small"
+              orientation="vertical"
               current={currentStep}
               items={stepItems}
             />

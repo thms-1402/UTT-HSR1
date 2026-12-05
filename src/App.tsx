@@ -939,7 +939,7 @@ export function App() {
       if (!cancelled) {
         setMinDelayDone(true);
       }
-    }, 650);
+    }, 1600);
 
     return () => {
       cancelled = true;
@@ -965,6 +965,16 @@ export function App() {
     };
   }, [assetsReady, chartReady, isReady, showSplash]);
 
+  // Lock page scrolling behind the fullscreen splash overlay
+  useEffect(() => {
+    if (!showSplash || typeof document === 'undefined') return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [showSplash]);
+
   // Complete progress to 100%, briefly show Ready state, fade out, then unmount overlay
   useEffect(() => {
     if (!assetsReady || !chartReady || !minDelayDone || !showSplash) {
@@ -976,11 +986,11 @@ export function App() {
 
     const fadeTimer = window.setTimeout(() => {
       setFadingOut(true);
-    }, 200);
+    }, 420);
 
     const unmountTimer = window.setTimeout(() => {
       setShowSplash(false);
-    }, 480);
+    }, 740);
 
     return () => {
       window.clearTimeout(fadeTimer);

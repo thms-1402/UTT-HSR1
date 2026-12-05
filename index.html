@@ -73,27 +73,30 @@
           gap: 16px;
         }
         .hsr-boot-banner {
-          padding: 22px 24px;
+          padding: 20px 24px;
           border-radius: 8px;
           background: #f1f0f8;
           border: 1px solid #c0bddc;
           display: flex;
           flex-direction: column;
           align-items: center;
-          gap: 6px;
+          justify-content: center;
+          gap: 10px;
           text-align: center;
         }
-        .hsr-boot-uni {
-          font-size: 13px;
-          font-weight: 700;
-          color: #282460;
-          letter-spacing: 0.5px;
+        .hsr-boot-logo {
+          width: 100%;
+          max-width: 420px;
+          height: 68px;
+          object-fit: contain;
+          display: block;
         }
         .hsr-boot-title {
           font-size: 15px;
           font-weight: 700;
           color: rgba(0, 0, 0, 0.88);
           line-height: 1.4;
+          text-align: center;
         }
         .hsr-boot-status {
           display: flex;
@@ -162,9 +165,13 @@
           </div>
           <div class="hsr-boot-body">
             <div class="hsr-boot-banner">
-              <div class="hsr-boot-uni">TRƯỜNG ĐẠI HỌC CÔNG NGHỆ GIAO THÔNG VẬN TẢI</div>
-              <div class="hsr-boot-title">MÔ HÌNH CẢNH BÁO AN TOÀN CHẠY TÀU ĐƯỜNG SẮT TỐC ĐỘ CAO</div>
+              <img
+                class="hsr-boot-logo"
+                src="./logo_utt/colourised.png"
+                alt="Logo Trường Đại học Công nghệ Giao thông Vận tải (UTT)"
+              />
             </div>
+            <div class="hsr-boot-title">MÔ HÌNH CẢNH BÁO AN TOÀN CHẠY TÀU ĐƯỜNG SẮT TỐC ĐỘ CAO</div>
             <div class="hsr-boot-status">
               <span class="hsr-boot-spin" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
               <span>Đang tải ứng dụng Ant Design...</span>
