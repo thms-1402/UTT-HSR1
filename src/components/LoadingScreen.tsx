@@ -22,7 +22,6 @@ export interface LoadingScreenProps {
   assetsReady: boolean;
   chartReady: boolean;
   isReady: boolean;
-  fadingOut: boolean;
   percent: number;
 }
 
@@ -32,7 +31,6 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
   assetsReady,
   chartReady,
   isReady,
-  fadingOut,
   percent,
 }) => {
   const { token } = theme.useToken();
@@ -65,9 +63,6 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
         fontFamily: LOADING_FONT_FAMILY,
         backgroundColor: token.colorBgLayout,
         backgroundImage: backdropGradient,
-        opacity: fadingOut ? 0 : 1,
-        pointerEvents: fadingOut ? 'none' : 'auto',
-        transition: 'opacity 320ms cubic-bezier(0.215, 0.61, 0.355, 1)',
         overflowY: 'auto',
       }}
     >

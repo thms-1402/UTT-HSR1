@@ -912,7 +912,6 @@ export function App() {
   const [minDelayDone, setMinDelayDone] = useState(false);
   const [percent, setPercent] = useState(16);
   const [isReady, setIsReady] = useState(false);
-  const [fadingOut, setFadingOut] = useState(false);
   const [showSplash, setShowSplash] = useState(true);
 
   const handleChartReady = useCallback(() => {
@@ -981,7 +980,7 @@ export function App() {
     };
   }, [showSplash]);
 
-  // Complete progress to 100%, briefly show Ready state, fade out, then unmount overlay
+  // Complete progress to 100%, briefly show Ready state, then unmount overlay
   useEffect(() => {
     if (!assetsReady || !chartReady || !minDelayDone || !showSplash) {
       return;
@@ -990,16 +989,11 @@ export function App() {
     setPercent(100);
     setIsReady(true);
 
-    const fadeTimer = window.setTimeout(() => {
-      setFadingOut(true);
-    }, 420);
-
     const unmountTimer = window.setTimeout(() => {
       setShowSplash(false);
-    }, 740);
+    }, 420);
 
     return () => {
-      window.clearTimeout(fadeTimer);
       window.clearTimeout(unmountTimer);
     };
   }, [assetsReady, chartReady, minDelayDone, showSplash]);
@@ -1014,7 +1008,6 @@ export function App() {
             assetsReady={assetsReady}
             chartReady={chartReady}
             isReady={isReady}
-            fadingOut={fadingOut}
             percent={percent}
           />
         )}
