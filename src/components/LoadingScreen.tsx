@@ -44,8 +44,41 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
         : t.loading.statusPreparing;
 
   const backdropGradient = isDark
-    ? 'radial-gradient(circle at 50% 18%, rgba(246, 147, 34, 0.14) 0%, rgba(15, 17, 21, 0) 58%)'
-    : `radial-gradient(circle at 50% 18%, ${token.colorPrimaryBg} 0%, rgba(245, 245, 245, 0) 60%)`;
+    ? 'radial-gradient(circle at 50% 24%, rgba(246, 147, 34, 0.16) 0%, rgba(15, 17, 21, 0.6) 68%)'
+    : 'radial-gradient(circle at 50% 24%, rgba(40, 36, 96, 0.08) 0%, rgba(245, 246, 252, 0.44) 68%)';
+
+  const glassCardStyle: React.CSSProperties = {
+    position: 'relative',
+    zIndex: 1,
+    width: '100%',
+    maxWidth: 520,
+    fontFamily: LOADING_FONT_FAMILY,
+    borderRadius: 18,
+    background: isDark ? 'rgba(22, 25, 32, 0.56)' : 'rgba(255, 255, 255, 0.44)',
+    backdropFilter: 'blur(16px) saturate(165%)',
+    WebkitBackdropFilter: 'blur(16px) saturate(165%)',
+    border: isDark
+      ? '1px solid rgba(255, 255, 255, 0.2)'
+      : '1px solid rgba(255, 255, 255, 0.85)',
+    boxShadow: isDark
+      ? '0 18px 42px -14px rgba(0, 0, 0, 0.62), inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 0 0 1px rgba(0, 0, 0, 0.28)'
+      : '0 18px 42px -14px rgba(40, 36, 96, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.95), 0 0 0 1px rgba(40, 36, 96, 0.06)',
+  };
+
+  const glassBarShellStyle: React.CSSProperties = {
+    width: '100%',
+    padding: 4,
+    borderRadius: 999,
+    background: isDark ? 'rgba(255, 255, 255, 0.09)' : 'rgba(255, 255, 255, 0.4)',
+    backdropFilter: 'blur(16px) saturate(175%)',
+    WebkitBackdropFilter: 'blur(16px) saturate(175%)',
+    border: isDark
+      ? '1px solid rgba(255, 255, 255, 0.26)'
+      : '1px solid rgba(255, 255, 255, 0.92)',
+    boxShadow: isDark
+      ? 'inset 0 1px 1px rgba(255, 255, 255, 0.2), 0 0 0 1px rgba(255, 255, 255, 0.06), 0 6px 16px -4px rgba(0, 0, 0, 0.45)'
+      : 'inset 0 1px 1px rgba(255, 255, 255, 0.98), 0 0 0 1px rgba(40, 36, 96, 0.08), 0 6px 16px -6px rgba(40, 36, 96, 0.16)',
+  };
 
   return (
     <div
@@ -61,21 +94,37 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
         justifyContent: 'center',
         padding: 16,
         fontFamily: LOADING_FONT_FAMILY,
-        backgroundColor: token.colorBgLayout,
-        backgroundImage: backdropGradient,
+        backgroundColor: isDark ? '#0f1115' : '#f4f5fa',
         overflowY: 'auto',
       }}
     >
-      <Card
+      {/* Architectural UTT campus sketch backdrop */}
+      <div
+        aria-hidden="true"
         style={{
-          width: '100%',
-          maxWidth: 520,
-          fontFamily: LOADING_FONT_FAMILY,
-          borderRadius: token.borderRadiusLG,
-          boxShadow: token.boxShadowSecondary,
-          borderColor: token.colorBorderSecondary,
-          background: token.colorBgContainer,
+          position: 'fixed',
+          inset: 0,
+          pointerEvents: 'none',
+          backgroundImage: "url('./utt-sketch-bg.jpg')",
+          backgroundSize: 'cover',
+          backgroundPosition: 'center 42%',
+          backgroundRepeat: 'no-repeat',
+          filter: isDark ? 'invert(0.92) contrast(1.06)' : 'none',
+          opacity: isDark ? 0.34 : 0.94,
         }}
+      />
+      <div
+        aria-hidden="true"
+        style={{
+          position: 'fixed',
+          inset: 0,
+          pointerEvents: 'none',
+          backgroundImage: backdropGradient,
+        }}
+      />
+
+      <Card
+        style={glassCardStyle}
         styles={{
           body: { padding: '28px 28px 26px' },
         }}
@@ -108,9 +157,14 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
             {t.appTitle}
           </Typography.Title>
 
-          <Divider style={{ margin: '2px 0' }} />
+          <Divider
+            style={{
+              margin: '2px 0',
+              borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(40, 36, 96, 0.1)',
+            }}
+          />
 
-          {/* AntD 4-dot Spin + Progress bar */}
+          {/* AntD 4-dot Spin + Glassmorphism Progress bar */}
           <Flex vertical gap={10} style={{ width: '100%' }}>
             <Flex align="center" justify="space-between" gap={12}>
               <Flex align="center" gap={10}>
@@ -129,7 +183,7 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
                       style={{ fontSize: 18, color: token.colorSuccess }}
                     />
                   ) : (
-                    <Spin size="default" />
+                    <Spin size="medium" />
                   )}
                 </span>
                 <Typography.Text
@@ -152,13 +206,22 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
               </Typography.Text>
             </Flex>
 
-            <Progress
-              percent={percent}
-              status={isReady ? 'success' : 'active'}
-              strokeColor={isReady ? token.colorSuccess : token.colorPrimary}
-              railColor={token.colorFillSecondary}
-              showInfo={false}
-            />
+            <div className="hsr-loading-bar-glass" style={glassBarShellStyle}>
+              <Progress
+                percent={percent}
+                status={isReady ? 'success' : 'active'}
+                strokeColor={
+                  isReady
+                    ? token.colorSuccess
+                    : isDark
+                      ? { from: '#f69322', to: '#ffb14d' }
+                      : { from: '#282460', to: '#4a43a3' }
+                }
+                railColor={isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(40, 36, 96, 0.09)'}
+                size={{ height: 10 }}
+                showInfo={false}
+              />
+            </div>
           </Flex>
         </Flex>
       </Card>

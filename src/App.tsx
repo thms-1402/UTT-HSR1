@@ -933,6 +933,7 @@ export function App() {
     Promise.all([
       preloadImageAsset(logoColourised),
       preloadImageAsset(logoWhite),
+      preloadImageAsset('./utt-sketch-bg.jpg'),
       waitForFonts(),
     ]).then(() => {
       if (!cancelled) {

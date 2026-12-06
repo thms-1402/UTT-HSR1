@@ -287,6 +287,15 @@ body,
   }
 }
 
+.hsr-loading-bar-glass .ant-progress,
+.hsr-loading-bar-glass .ant-progress-outer,
+.hsr-loading-bar-glass .ant-progress-inner {
+  display: block;
+  margin: 0 !important;
+  padding: 0 !important;
+  line-height: 0 !important;
+}
+
 .hsr-radial-sector {
   position: absolute;
   inset: 0;
