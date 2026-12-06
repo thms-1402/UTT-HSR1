@@ -25,10 +25,11 @@ export const DRIVER_REACTION_SEC = 1.2;
 export const ATP_REACTION_SEC = 0.55;
 
 export const SENSOR_NODES = [
-  { id: 'CB1', label: 'Cảm biến 1', positionCm: 16, rangeCm: 12 },
-  { id: 'CB2', label: 'Cảm biến 2', positionCm: 36, rangeCm: 12 },
-  { id: 'CB3', label: 'Cảm biến 3', positionCm: 56, rangeCm: 12 },
-  { id: 'CB4', label: 'Cảm biến 4', positionCm: 72, rangeCm: 12 },
+  { id: 'CB1', label: 'Cảm biến 1', positionCm: 17.5, rangeCm: 12 },
+  { id: 'CB2', label: 'Cảm biến 2', positionCm: 32.5, rangeCm: 12 },
+  { id: 'CB3', label: 'Cảm biến 3', positionCm: 47.5, rangeCm: 12 },
+  { id: 'CB4', label: 'Cảm biến 4', positionCm: 62.5, rangeCm: 12 },
+  { id: 'CB5', label: 'Cảm biến 5', positionCm: 77.5, rangeCm: 12 },
 ] as const;
 
 // 5 cột đèn tín hiệu dọc tuyến: S1 (Đ4), S2 (Đ7), S3 (Đ10), S4 (Đ13), S5 (Đ16)
