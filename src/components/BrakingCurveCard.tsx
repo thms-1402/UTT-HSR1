@@ -976,11 +976,7 @@ export const BrakingCurveCard: React.FC<BrakingCurveCardProps> = ({
         className="hsr-apex-wrap"
         style={
           {
-            background: token.colorBgLayout,
-            border: `1px solid ${token.colorBorderSecondary}`,
-            borderRadius: token.borderRadius,
-            padding: '8px 8px 4px',
-            minHeight: 282,
+            minHeight: 270,
             '--apx-accent': token.colorPrimary,
             '--hsr-accent': token.colorPrimary,
             '--hsr-accent-bg': token.colorPrimaryBg,
