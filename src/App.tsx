@@ -78,7 +78,7 @@ function waitForFonts(timeoutMs = 1500): Promise<void> {
 import {
   createIdleInitialState,
   createScenarioState,
-  CROSSOVER_END_CM,
+  CROSSOVER_END_M,
   evaluateSignalling,
   getOtherTrack,
   stepSimulation,
@@ -114,7 +114,7 @@ function makeLogEntry(
   code: string,
   message: string,
   speedKmh: number,
-  distanceCm: number | null
+  distanceM: number | null
 ): EventLogEntry {
   return {
     id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
@@ -123,7 +123,7 @@ function makeLogEntry(
     code,
     message,
     speedKmh,
-    distanceCm,
+    distanceM,
   };
 }
 
@@ -218,7 +218,7 @@ const DashboardContent: React.FC<DashboardContentProps> = ({ isDark, onThemeChan
 
   const latestAspectInfoRef = useRef({
     aspect: evaluation.aspect,
-    distanceCm: evaluation.distanceToObstacleCm,
+    distanceM: evaluation.distanceToObstacleM,
     speedKmh: sim.currentSpeedKmh,
     audioEnabled: sim.audioEnabled,
     autoAtp: sim.autoAtp,
@@ -226,7 +226,7 @@ const DashboardContent: React.FC<DashboardContentProps> = ({ isDark, onThemeChan
   });
   latestAspectInfoRef.current = {
     aspect: evaluation.aspect,
-    distanceCm: evaluation.distanceToObstacleCm,
+    distanceM: evaluation.distanceToObstacleM,
     speedKmh: sim.currentSpeedKmh,
     audioEnabled: sim.audioEnabled,
     autoAtp: sim.autoAtp,
@@ -237,7 +237,7 @@ const DashboardContent: React.FC<DashboardContentProps> = ({ isDark, onThemeChan
     if (prevAspectRef.current !== evaluation.aspect) {
       prevAspectRef.current = evaluation.aspect;
 
-      const { audioEnabled, speedKmh, distanceCm } = latestAspectInfoRef.current;
+      const { audioEnabled, speedKmh, distanceM } = latestAspectInfoRef.current;
       playSignallingTone(evaluation.aspect, audioEnabled);
 
       const codeMap: Record<SignalAspect, string> = {
@@ -257,7 +257,7 @@ const DashboardContent: React.FC<DashboardContentProps> = ({ isDark, onThemeChan
           codeMap[evaluation.aspect],
           msgMap[evaluation.aspect],
           speedKmh,
-          distanceCm
+          distanceM
         )
       );
     }
@@ -283,14 +283,14 @@ const DashboardContent: React.FC<DashboardContentProps> = ({ isDark, onThemeChan
   useEffect(() => {
     if (prevTrackRef.current !== sim.trainTrack) {
       prevTrackRef.current = sim.trainTrack;
-      const { aspect, speedKmh, distanceCm } = latestAspectInfoRef.current;
+      const { aspect, speedKmh, distanceM } = latestAspectInfoRef.current;
       appendLog(
         makeLogEntry(
           aspect,
           'CHUYEN-RAY',
           `Tàu đã chuyển sang Ray 0${sim.trainTrack}`,
           speedKmh,
-          distanceCm
+          distanceM
         )
       );
     }
@@ -308,7 +308,7 @@ const DashboardContent: React.FC<DashboardContentProps> = ({ isDark, onThemeChan
         sim.brakeMode !== 'none' &&
         (prevMode === 'none' || (prevMode === 'service' && sim.brakeMode === 'emergency'))
       ) {
-        const { aspect, speedKmh, distanceCm, autoAtp } = latestAspectInfoRef.current;
+        const { aspect, speedKmh, distanceM, autoAtp } = latestAspectInfoRef.current;
         const label = sim.brakeMode === 'service' ? 'Hãm thường' : 'Hãm khẩn cấp';
         appendLog(
           makeLogEntry(
@@ -316,7 +316,7 @@ const DashboardContent: React.FC<DashboardContentProps> = ({ isDark, onThemeChan
             sim.brakeMode === 'service' ? 'HAM-THUONG' : 'HAM-KHAN',
             autoAtp ? `Tự động hãm kích hoạt ${label}` : `Đã kích hoạt ${label}`,
             speedKmh,
-            distanceCm
+            distanceM
           )
         );
       }
@@ -367,7 +367,7 @@ const DashboardContent: React.FC<DashboardContentProps> = ({ isDark, onThemeChan
           'KICH-BAN',
           `Kích hoạt kịch bản: ${t.scenarios[id].title}`,
           nextState.currentSpeedKmh,
-          nextEval.distanceToObstacleCm
+          nextEval.distanceToObstacleM
         )
       );
     },
@@ -387,7 +387,7 @@ const DashboardContent: React.FC<DashboardContentProps> = ({ isDark, onThemeChan
 
   const handleToggleRun = useCallback(() => {
     setSim((prev) => {
-      const stoppedAtEndOrCollision = prev.collisionOccurred || prev.trainPositionCm >= 79;
+      const stoppedAtEndOrCollision = prev.collisionOccurred || prev.trainPositionM >= 790;
       const stoppedByBrake = prev.brakeMode !== 'none' && prev.currentSpeedKmh <= 0.1;
       const currentEval = evaluateSignalling(prev);
       if (
@@ -399,7 +399,7 @@ const DashboardContent: React.FC<DashboardContentProps> = ({ isDark, onThemeChan
         return {
           ...prev,
           running: true,
-          trainPositionCm: 0,
+          trainPositionM: 0,
           currentSpeedKmh: 0,
           brakeMode: 'none',
           collisionOccurred: false,
@@ -451,26 +451,26 @@ const DashboardContent: React.FC<DashboardContentProps> = ({ isDark, onThemeChan
     }));
   }, []);
 
-  const handleTrainPosChange = useCallback((cm: number) => {
+  const handleTrainPosChange = useCallback((m: number) => {
     setActiveScenario(null);
     setSim((prev) => {
       let nextTrack = prev.trainTrack;
       if (prev.crossoverClosed) {
-        if (prev.trainPositionCm < CROSSOVER_END_CM && cm >= CROSSOVER_END_CM) {
+        if (prev.trainPositionM < CROSSOVER_END_M && m >= CROSSOVER_END_M) {
           nextTrack = getOtherTrack(prev.trainTrack);
-        } else if (prev.trainPositionCm >= CROSSOVER_END_CM && cm < CROSSOVER_END_CM) {
+        } else if (prev.trainPositionM >= CROSSOVER_END_M && m < CROSSOVER_END_M) {
           nextTrack = getOtherTrack(prev.trainTrack);
         }
       }
       return {
         ...prev,
         trainTrack: nextTrack,
-        trainPositionCm: cm,
+        trainPositionM: m,
         collisionOccurred: false,
         riskActive: false,
         dangerActive: false,
         trailPoints:
-          cm < prev.trainPositionCm - 0.5 || cm <= 0.1
+          m < prev.trainPositionM - 5 || m <= 1
             ? []
             : prev.trailPoints,
       };
@@ -518,7 +518,7 @@ const DashboardContent: React.FC<DashboardContentProps> = ({ isDark, onThemeChan
               })`
             : 'Đã tắt chế độ Tự động hãm',
           current.currentSpeedKmh,
-          currentEval.distanceToObstacleCm
+          currentEval.distanceToObstacleM
         )
       );
     },
@@ -550,19 +550,19 @@ const DashboardContent: React.FC<DashboardContentProps> = ({ isDark, onThemeChan
           ? 'Đã kích hoạt Hãm thường'
           : 'Đã nhả phanh tàu',
         sim.currentSpeedKmh,
-        evaluation.distanceToObstacleCm
+        evaluation.distanceToObstacleM
       )
     );
   };
 
-  const handleAddObstacle = (track: ObstacleTrack, positionCm: number) => {
+  const handleAddObstacle = (track: ObstacleTrack, positionM: number) => {
     setActiveScenario(null);
     const id = `obs-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
     const selectedTemplate = sim.obstacles.find((o) => o.id === selectedObstacleId);
     const newObs: ObstacleItem = {
       id,
       track,
-      positionCm,
+      positionM,
       type: selectedTemplate?.type ?? 'tree',
     };
     setSelectedObstacleId(id);
@@ -577,9 +577,9 @@ const DashboardContent: React.FC<DashboardContentProps> = ({ isDark, onThemeChan
       makeLogEntry(
         'risk',
         'THEM-VC',
-        `Thêm vật cản tại ${positionCm.toFixed(1)} cm (${formatTrackName(track)})`,
+        `Thêm vật cản tại ${positionM.toFixed(1)} m (${formatTrackName(track)})`,
         sim.currentSpeedKmh,
-        Math.max(0, positionCm - sim.trainPositionCm)
+        Math.max(0, positionM - sim.trainPositionM)
       )
     );
   };
@@ -587,7 +587,7 @@ const DashboardContent: React.FC<DashboardContentProps> = ({ isDark, onThemeChan
   const handleMoveObstacle = (
     id: string,
     track: ObstacleTrack,
-    positionCm: number
+    positionM: number
   ) => {
     setActiveScenario(null);
     setSim((prev) => ({
@@ -596,7 +596,7 @@ const DashboardContent: React.FC<DashboardContentProps> = ({ isDark, onThemeChan
       riskActive: false,
       dangerActive: false,
       obstacles: prev.obstacles.map((obs) =>
-        obs.id === id ? { ...obs, track, positionCm } : obs
+        obs.id === id ? { ...obs, track, positionM } : obs
       ),
     }));
   };
@@ -693,27 +693,27 @@ const DashboardContent: React.FC<DashboardContentProps> = ({ isDark, onThemeChan
                   try {
                     const parsed = JSON.parse(line.trim()) as {
                       speed_kmh?: number;
-                      train_cm?: number;
-                      obstacle_cm?: number;
+                      train_m?: number;
+                      obstacle_m?: number;
                       obstacle_active?: boolean;
                     };
                     setSim((prev) => {
                       let nextObstacles = prev.obstacles;
                       if (parsed.obstacle_active === false) {
                         nextObstacles = [];
-                      } else if (typeof parsed.obstacle_cm === 'number') {
+                      } else if (typeof parsed.obstacle_m === 'number') {
                         if (prev.obstacles.length === 0) {
                           nextObstacles = [
                             {
                               id: 'serial-1',
                               track: 1,
-                              positionCm: parsed.obstacle_cm,
+                              positionM: parsed.obstacle_m,
                               type: 'tree',
                             },
                           ];
                         } else {
                           nextObstacles = prev.obstacles.map((o, i) =>
-                            i === 0 ? { ...o, positionCm: parsed.obstacle_cm! } : o
+                            i === 0 ? { ...o, positionM: parsed.obstacle_m! } : o
                           );
                         }
                       }
@@ -723,10 +723,10 @@ const DashboardContent: React.FC<DashboardContentProps> = ({ isDark, onThemeChan
                           typeof parsed.speed_kmh === 'number'
                             ? parsed.speed_kmh
                             : prev.currentSpeedKmh,
-                        trainPositionCm:
-                          typeof parsed.train_cm === 'number'
-                            ? parsed.train_cm
-                            : prev.trainPositionCm,
+                        trainPositionM:
+                          typeof parsed.train_m === 'number'
+                            ? parsed.train_m
+                            : prev.trainPositionM,
                         obstacles: nextObstacles,
                       };
                     });

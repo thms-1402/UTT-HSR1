@@ -19,16 +19,14 @@ import {
   theme,
   Typography,
 } from 'antd';
-import type ApexCharts from 'apexcharts';
+import ApexCharts from 'apexcharts';
 import type { ApexOptions } from 'apexcharts';
-import ReactApexChart from 'react-apexcharts';
 import {
   computeBrakingMetrics,
   getCorridorBrakingProfile,
   isObstacleOnProjectedRoute,
   MAX_SPEED_KMH,
-  MODEL_LENGTH_CM,
-  SCALE_METERS_PER_CM,
+  MODEL_LENGTH_M,
 } from '../engine/physics';
 import type { TranslationPack } from '../i18n/translations';
 import type {
@@ -48,16 +46,59 @@ type ExportFormat = 'PNG' | 'SVG' | 'CSV';
 
 interface CsvPreviewRow {
   key: string;
-  positionCm: number;
-  meters: number;
+  positionM: number;
   serviceKmh: number | null;
   emergencyKmh: number | null;
   trailKmh: number | null;
 }
 
+interface ZoomViewWindow {
+  xMin: number;
+  xMax: number;
+  yMin: number;
+  yMax: number;
+  zoomed: boolean;
+}
+
+interface LiveDotState {
+  x: number;
+  y: number;
+  fillColor: string;
+  strokeColor: string;
+}
+
+interface ApexRuntimeInternal {
+  w?: {
+    globals?: {
+      minX?: number;
+      maxX?: number;
+      minY?: number;
+      maxY?: number;
+      yAxisScale?: Array<{ niceMin?: number; niceMax?: number }>;
+    };
+    layout?: {
+      gridWidth?: number;
+      gridHeight?: number;
+    };
+    interact?: {
+      mousedown?: boolean;
+      zoomed?: boolean;
+    };
+  };
+  _replaceSeries?: (
+    series: unknown,
+    animate?: boolean,
+    overwriteInitialSeries?: boolean,
+    opts?: { keepView?: boolean }
+  ) => Promise<unknown>;
+}
+
 const FONT = "'Be Vietnam Pro', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
 const EXPORT_FILE_BASE = 'duong-cong-giam-sat-ham-tau';
 const HATCH_PATTERN_ID = 'hsr-post-obstacle-hatch';
+const LIVE_DOT_CLASS = 'hsr-live-train-dot';
+const X_TICK_AMOUNT = 4;
+const Y_TICK_AMOUNT = 7;
 
 function toRgba(hex: string, alpha: number): string {
   const clean = hex.replace('#', '');
@@ -73,6 +114,40 @@ function toRgba(hex: string, alpha: number): string {
   const g = parseInt(full.slice(2, 4), 16);
   const b = parseInt(full.slice(4, 6), 16);
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+/** Định dạng nhãn trục tự động hiện số thập phân đồng nhất khi người dùng zoom cận cảnh. */
+function formatZoomAxisNumber(val: number, span: number, tickCount: number): string {
+  if (!Number.isFinite(val)) return '';
+  const rounded3 = Math.round(val * 1000) / 1000;
+  const step = span > 0 ? span / Math.max(1, tickCount) : 0;
+  let decimals = 0;
+  if (step > 0 && step < 0.08) {
+    decimals = 3;
+  } else if (step > 0 && step < 8) {
+    decimals = 2;
+  } else if (step > 0 && step < 40) {
+    decimals = 1;
+  } else if (Math.abs(rounded3 - Math.round(rounded3)) > 0.01) {
+    decimals = 1;
+  }
+  return rounded3.toFixed(decimals);
+}
+
+/** Định dạng số trong tooltip giữ số thập phân sắc nét khi zoom hoặc khi giá trị lẻ. */
+function formatZoomTooltipNumber(val: number, span: number, isZoomed = false): string {
+  if (!Number.isFinite(val)) return '';
+  const rounded2 = Math.round(val * 100) / 100;
+  if (span > 0 && span <= 25) {
+    return rounded2.toFixed(2);
+  }
+  if (isZoomed || (span > 0 && span < 220) || Math.abs(rounded2 - Math.round(rounded2)) > 0.05) {
+    if (Math.abs(rounded2 * 10 - Math.round(rounded2 * 10)) > 0.02 && span <= 100) {
+      return rounded2.toFixed(2);
+    }
+    return (Math.round(val * 10) / 10).toFixed(1);
+  }
+  return String(Math.round(val));
 }
 
 function syncHatchPattern(
@@ -118,6 +193,68 @@ function syncHatchPattern(
   if (line) line.setAttribute('stroke', stripeStroke);
 }
 
+/** Cập nhật chấm "Vị trí tàu hiện tại" trực tiếp trên SVG để không kích hoạt updateOptions làm mất zoom. */
+function syncLiveTrainDot(
+  rootEl: Element | null | undefined,
+  chart: ApexCharts | null | undefined,
+  dot: LiveDotState
+): void {
+  if (!rootEl || !chart || typeof document === 'undefined') return;
+  const container = rootEl.querySelector('.apexcharts-point-annotations');
+  if (!container) return;
+
+  const internal = chart as unknown as ApexRuntimeInternal;
+  const gl = internal.w?.globals;
+  const gw = internal.w?.layout?.gridWidth;
+  const gh = internal.w?.layout?.gridHeight;
+  if (!gw || !gh) return;
+
+  const xMin = typeof gl?.minX === 'number' && Number.isFinite(gl.minX) ? gl.minX : 0;
+  const xMax = typeof gl?.maxX === 'number' && Number.isFinite(gl.maxX) ? gl.maxX : MODEL_LENGTH_M;
+  const yScale = gl?.yAxisScale?.[0];
+  const yMin =
+    typeof yScale?.niceMin === 'number' && Number.isFinite(yScale.niceMin)
+      ? yScale.niceMin
+      : typeof gl?.minY === 'number' && Number.isFinite(gl.minY)
+      ? gl.minY
+      : 0;
+  const yMax =
+    typeof yScale?.niceMax === 'number' && Number.isFinite(yScale.niceMax)
+      ? yScale.niceMax
+      : typeof gl?.maxY === 'number' && Number.isFinite(gl.maxY)
+      ? gl.maxY
+      : MAX_SPEED_KMH;
+
+  let circle = container.querySelector(`.${LIVE_DOT_CLASS}`) as SVGCircleElement | null;
+  if (!circle) {
+    circle = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+    circle.setAttribute('class', LIVE_DOT_CLASS);
+    circle.setAttribute('r', '6');
+    circle.setAttribute('stroke-width', '2');
+    circle.style.pointerEvents = 'none';
+    container.appendChild(circle);
+  }
+
+  const inView =
+    dot.x >= xMin - 0.001 &&
+    dot.x <= xMax + 0.001 &&
+    dot.y >= yMin - 0.001 &&
+    dot.y <= yMax + 0.001;
+
+  if (!inView || xMax <= xMin || yMax <= yMin) {
+    circle.setAttribute('display', 'none');
+    return;
+  }
+
+  const cx = ((dot.x - xMin) / (xMax - xMin)) * gw;
+  const cy = gh - ((dot.y - yMin) / (yMax - yMin)) * gh;
+  circle.removeAttribute('display');
+  circle.setAttribute('cx', cx.toFixed(2));
+  circle.setAttribute('cy', cy.toFixed(2));
+  circle.setAttribute('fill', dot.fillColor);
+  circle.setAttribute('stroke', dot.strokeColor);
+}
+
 function escapeHtml(str: string): string {
   return str
     .replace(/&/g, '&amp;')
@@ -139,6 +276,11 @@ function renderBrakingTooltip({
     };
     globals: {
       seriesX?: number[][];
+      minX?: number;
+      maxX?: number;
+      minY?: number;
+      maxY?: number;
+      yAxisScale?: Array<{ niceMin?: number; niceMax?: number }>;
       colors: string[];
       collapsedSeriesIndices: number[];
     };
@@ -153,15 +295,22 @@ function renderBrakingTooltip({
   const hoveredX = typeof rawHoverX === 'number' ? rawHoverX : fallbackPt?.x;
   if (typeof hoveredX !== 'number' || !Number.isFinite(hoveredX)) return '';
 
-  const meters = Math.round(hoveredX * SCALE_METERS_PER_CM);
-  const titleHtml = `<div class="apexcharts-tooltip-title" style="font-family:${FONT};font-size:11.5px;padding:4px 8px;margin:0;">${hoveredX.toFixed(1)} cm (${meters.toLocaleString('vi-VN')} m)</div>`;
+  const xMin = w.globals?.minX ?? 0;
+  const xMax = w.globals?.maxX ?? MODEL_LENGTH_M;
+  const xSpan = Math.max(0.01, Math.abs(xMax - xMin));
+  const yScale = w.globals?.yAxisScale?.[0];
+  const yMin = yScale?.niceMin ?? w.globals?.minY ?? 0;
+  const yMax = yScale?.niceMax ?? w.globals?.maxY ?? MAX_SPEED_KMH;
+  const ySpan = Math.max(0.01, Math.abs(yMax - yMin));
+  const isZoomed = xSpan < MODEL_LENGTH_M - 0.5 || ySpan < MAX_SPEED_KMH - 0.5;
+
+  const titleHtml = `<div class="apexcharts-tooltip-title" style="font-family:${FONT};font-size:11.5px;padding:4px 8px;margin:0;">${formatZoomTooltipNumber(hoveredX, xSpan, isZoomed)} m</div>`;
 
   const hidden = new Set(w.globals.collapsedSeriesIndices ?? []);
   const rowsHtml: string[] = [];
 
   (w.config.series ?? []).forEach((s, idx) => {
     if (hidden.has(idx) || !Array.isArray(s.data) || s.data.length === 0) return;
-    // Tìm điểm gần nhất trên từng chuỗi; chuỗi quỹ đạo chỉ hiện khi con trỏ ở vùng tương ứng
     let nearest: TrajectoryPoint | null = null;
     let minDiff = Infinity;
     for (const pt of s.data) {
@@ -173,7 +322,7 @@ function renderBrakingTooltip({
       }
     }
     if (!nearest) return;
-    const maxSnapDist = idx === 2 ? 1.5 : 2.5;
+    const maxSnapDist = idx === 2 ? Math.max(1.5, xSpan * 0.025) : Math.max(2.5, xSpan * 0.035);
     if (minDiff > maxSnapDist) return;
 
     const color = w.globals.colors?.[idx] ?? '#282460';
@@ -184,7 +333,7 @@ function renderBrakingTooltip({
         `<div class="apexcharts-tooltip-text" style="line-height:1.35;">` +
           `<div class="apexcharts-tooltip-y-group" style="padding:0;">` +
             `<span class="apexcharts-tooltip-text-y-label">${name}: </span>` +
-            `<span class="apexcharts-tooltip-text-y-value" style="margin-left:2px;">${Math.round(nearest.y)} km/h</span>` +
+            `<span class="apexcharts-tooltip-text-y-value" style="margin-left:2px;">${formatZoomTooltipNumber(nearest.y, ySpan, isZoomed)} km/h</span>` +
           `</div>` +
         `</div>` +
       `</div>`
@@ -209,7 +358,7 @@ interface ZoneAnnotationConfig {
   borderColor: string;
   strokeDashArray: number;
   labelText?: string;
-  minLabelSpanCm: number;
+  minLabelSpanM: number;
   labelColor: string;
   labelBg: string;
   labelBorder: string;
@@ -222,7 +371,7 @@ type XAxisAnnotationItem = NonNullable<NonNullable<ApexOptions['annotations']>['
 
 /** Tạo khung vùng cảnh báo/nguy hiểm hoặc vùng kẻ sọc sau vật cản trên trục X. */
 function buildZoneAnnotation(cfg: ZoneAnnotationConfig): XAxisAnnotationItem {
-  const showLabel = Boolean(cfg.labelText) && cfg.x2 - cfg.x >= cfg.minLabelSpanCm;
+  const showLabel = Boolean(cfg.labelText) && cfg.x2 - cfg.x >= cfg.minLabelSpanM;
   return {
     x: cfg.x,
     x2: cfg.x2,
@@ -264,7 +413,23 @@ export const BrakingCurveCard: React.FC<BrakingCurveCardProps> = ({
   const { message } = AntdApp.useApp();
   const { token } = theme.useToken();
   const chartRef = useRef<ApexCharts | null>(null);
+  const chartMountRef = useRef<HTMLDivElement | null>(null);
   const chartWrapRef = useRef<HTMLDivElement | null>(null);
+
+  const zoomViewRef = useRef<ZoomViewWindow>({
+    xMin: 0,
+    xMax: MODEL_LENGTH_M,
+    yMin: 0,
+    yMax: MAX_SPEED_KMH,
+    zoomed: false,
+  });
+  const pendingLiveSyncRef = useRef(false);
+  const pendingOptionsSyncRef = useRef(false);
+  const pointerActiveRef = useRef(false);
+  const lastSeriesSyncAtRef = useRef(0);
+  const throttledSyncTimerRef = useRef<number | null>(null);
+  const lastSeriesRef = useRef<ApexOptions['series'] | null>(null);
+  const mountedOptionsRef = useRef<ApexOptions | null>(null);
 
   const [detailModalOpen, setDetailModalOpen] = useState(false);
   const [detailFormat, setDetailFormat] = useState<ExportFormat>('PNG');
@@ -283,29 +448,37 @@ export const BrakingCurveCard: React.FC<BrakingCurveCardProps> = ({
 
   const nearestBlocking = evaluation.nearestObstacle;
   const hasBlockingAhead = nearestBlocking !== null;
-  const nearestCm = nearestBlocking?.positionCm ?? MODEL_LENGTH_CM;
+  const nearestM = nearestBlocking?.positionM ?? MODEL_LENGTH_M;
 
-  const secondaryObstaclesAhead = useMemo(
+  const secondaryObsPositionsKey = useMemo(
     () =>
-      sim.obstacles.filter(
-        (obs) =>
-          obs.id !== nearestBlocking?.id &&
-          isObstacleOnProjectedRoute(sim, obs) &&
-          obs.positionCm >= sim.trainPositionCm - 2
-      ),
-    [sim, nearestBlocking?.id]
+      sim.obstacles
+        .filter(
+          (obs) =>
+            obs.id !== nearestBlocking?.id &&
+            isObstacleOnProjectedRoute(sim, obs) &&
+            obs.positionM >= sim.trainPositionM - 20
+        )
+        .map((o) => o.positionM.toFixed(2))
+        .join(','),
+    [sim.obstacles, sim.trainTrack, sim.trainPositionM, sim.crossoverClosed, nearestBlocking?.id]
+  );
+
+  const secondaryObsPositions = useMemo(
+    () => (secondaryObsPositionsKey ? secondaryObsPositionsKey.split(',').map(Number) : []),
+    [secondaryObsPositionsKey]
   );
 
   const points = useMemo(
-    () => getCorridorBrakingProfile(hasBlockingAhead, nearestCm),
-    [hasBlockingAhead, nearestCm]
+    () => getCorridorBrakingProfile(hasBlockingAhead, nearestM),
+    [hasBlockingAhead, nearestM]
   );
 
   const serviceSeriesData = useMemo<TrajectoryPoint[]>(
     () =>
       points.map((p) => ({
-        x: Number(p.cm.toFixed(2)),
-        y: Number(p.serviceSpeedKmh.toFixed(1)),
+        x: Number(p.m.toFixed(2)),
+        y: Number(p.serviceSpeedKmh.toFixed(2)),
       })),
     [points]
   );
@@ -313,8 +486,8 @@ export const BrakingCurveCard: React.FC<BrakingCurveCardProps> = ({
   const emergencySeriesData = useMemo<TrajectoryPoint[]>(
     () =>
       points.map((p) => ({
-        x: Number(p.cm.toFixed(2)),
-        y: Number(p.emergencySpeedKmh.toFixed(1)),
+        x: Number(p.m.toFixed(2)),
+        y: Number(p.emergencySpeedKmh.toFixed(2)),
       })),
     [points]
   );
@@ -323,16 +496,16 @@ export const BrakingCurveCard: React.FC<BrakingCurveCardProps> = ({
   const trailSeriesData = useMemo<TrajectoryPoint[]>(() => {
     const base = Array.isArray(sim.trailPoints) ? sim.trailPoints : [];
     const livePt: TrajectoryPoint = {
-      x: Number(sim.trainPositionCm.toFixed(2)),
-      y: Number(sim.currentSpeedKmh.toFixed(1)),
+      x: Number(sim.trainPositionM.toFixed(2)),
+      y: Number(sim.currentSpeedKmh.toFixed(2)),
     };
     if (base.length === 0) return [livePt];
     const last = base[base.length - 1];
-    if (Math.abs(last.x - livePt.x) < 0.02 && Math.abs(last.y - livePt.y) < 0.2) {
+    if (Math.abs(last.x - livePt.x) < 0.2 && Math.abs(last.y - livePt.y) < 0.2) {
       return base;
     }
     return [...base, livePt];
-  }, [sim.trailPoints, sim.trainPositionCm, sim.currentSpeedKmh]);
+  }, [sim.trailPoints, sim.trainPositionM, sim.currentSpeedKmh]);
 
   const series = useMemo(
     () => [
@@ -365,7 +538,6 @@ export const BrakingCurveCard: React.FC<BrakingCurveCardProps> = ({
   const warningHex = toHexColor(token.colorWarning, '#faad14');
   const errorHex = toHexColor(token.colorError, '#ff4d4f');
   const successHex = toHexColor(token.colorSuccess, '#52c41a');
-  // Màu chấm đầu tàu ưu tiên phản ánh đúng chế độ hãm đang dùng: hãm thường -> cam, hãm khẩn cấp -> đỏ
   const dotColorHex =
     sim.brakeMode === 'emergency' || sim.collisionOccurred
       ? errorHex
@@ -386,48 +558,118 @@ export const BrakingCurveCard: React.FC<BrakingCurveCardProps> = ({
   const hatchColorsRef = useRef({ bg: hatchBgRgba, stripe: hatchStripeRgba });
   hatchColorsRef.current = { bg: hatchBgRgba, stripe: hatchStripeRgba };
 
-  const handleChartRender = useCallback(() => {
+  const dotStateRef = useRef<LiveDotState>({
+    x: Number(sim.trainPositionM.toFixed(2)),
+    y: Number(sim.currentSpeedKmh.toFixed(2)),
+    fillColor: dotColorHex,
+    strokeColor: bgContainerHex,
+  });
+  dotStateRef.current = {
+    x: Number(sim.trainPositionM.toFixed(2)),
+    y: Number(sim.currentSpeedKmh.toFixed(2)),
+    fillColor: dotColorHex,
+    strokeColor: bgContainerHex,
+  };
+
+  const seriesRef = useRef(series);
+  seriesRef.current = series;
+  const staticOptionsRef = useRef<ApexOptions | null>(null);
+
+  const syncVisualOverlays = useCallback(() => {
     syncHatchPattern(
       chartWrapRef.current,
       hatchColorsRef.current.bg,
       hatchColorsRef.current.stripe
     );
+    syncLiveTrainDot(chartWrapRef.current, chartRef.current, dotStateRef.current);
   }, []);
+
+  const flushDeferredLiveUpdate = useCallback(() => {
+    const chart = chartRef.current;
+    if (!chart) return;
+    const internal = chart as unknown as ApexRuntimeInternal;
+    if (pointerActiveRef.current || internal.w?.interact?.mousedown) return;
+
+    if (throttledSyncTimerRef.current !== null) {
+      window.clearTimeout(throttledSyncTimerRef.current);
+      throttledSyncTimerRef.current = null;
+    }
+
+    if (pendingOptionsSyncRef.current && staticOptionsRef.current) {
+      pendingOptionsSyncRef.current = false;
+      const optsToApply = staticOptionsRef.current;
+      mountedOptionsRef.current = optsToApply;
+      const z = zoomViewRef.current;
+      const nextOpts: ApexOptions = z.zoomed
+        ? {
+            ...optsToApply,
+            series: seriesRef.current,
+            xaxis: { ...(optsToApply.xaxis as Record<string, unknown>), min: z.xMin, max: z.xMax },
+            yaxis: { ...(optsToApply.yaxis as Record<string, unknown>), min: z.yMin, max: z.yMax },
+          }
+        : {
+            ...optsToApply,
+            series: seriesRef.current,
+          };
+      lastSeriesRef.current = seriesRef.current;
+      lastSeriesSyncAtRef.current = performance.now();
+      pendingLiveSyncRef.current = false;
+      void chart.updateOptions(nextOpts, false, false).then(() => syncVisualOverlays());
+      return;
+    }
+
+    pendingLiveSyncRef.current = false;
+    const nextSeries = seriesRef.current;
+    if (nextSeries !== lastSeriesRef.current) {
+      lastSeriesRef.current = nextSeries;
+      lastSeriesSyncAtRef.current = performance.now();
+      if (typeof internal._replaceSeries === 'function') {
+        void internal
+          ._replaceSeries(nextSeries, false, false, { keepView: true })
+          .then(() => syncVisualOverlays())
+          .catch(() => undefined);
+      } else {
+        void chart.updateSeries(nextSeries, false).then(() => syncVisualOverlays());
+      }
+    }
+    syncVisualOverlays();
+  }, [syncVisualOverlays]);
 
   useEffect(() => {
     syncHatchPattern(chartWrapRef.current, hatchBgRgba, hatchStripeRgba);
-  }, [hatchBgRgba, hatchStripeRgba, hasBlockingAhead, nearestCm]);
+  }, [hatchBgRgba, hatchStripeRgba, hasBlockingAhead, nearestM]);
 
-  const zoneRefSpeedKmh = Math.max(sim.currentSpeedKmh, sim.targetSpeedKmh);
+  const zoneRefSpeedKmh = sim.targetSpeedKmh;
   const zoneMetrics = useMemo(
     () => computeBrakingMetrics(zoneRefSpeedKmh),
     [zoneRefSpeedKmh]
   );
 
-  const options = useMemo<ApexOptions>(() => {
+  // Cấu hình tĩnh của biểu đồ không chứa vị trí/vận tốc tức thời để tránh reset zoom khi đang chạy
+  const staticOptions = useMemo<ApexOptions>(() => {
     const xaxisAnnotations: NonNullable<ApexOptions['annotations']>['xaxis'] = [];
 
     if (hasBlockingAhead && nearestBlocking) {
-      const warningStartCm = Math.max(
+      const warningStartM = Math.max(
         0,
-        Math.min(nearestCm, nearestCm - zoneMetrics.warningHorizonCm)
+        Math.min(nearestM, nearestM - zoneMetrics.warningHorizonM)
       );
-      const dangerStartCm = Math.max(
-        warningStartCm,
-        Math.min(nearestCm, nearestCm - zoneMetrics.dangerThresholdCm)
+      const dangerStartM = Math.max(
+        warningStartM,
+        Math.min(nearestM, nearestM - zoneMetrics.dangerThresholdM)
       );
 
       // 1) Khung vùng Đèn cam (Hãm thường)
-      if (dangerStartCm - warningStartCm > 0.3) {
+      if (dangerStartM - warningStartM > 3) {
         xaxisAnnotations.push(
           buildZoneAnnotation({
-            x: warningStartCm,
-            x2: dangerStartCm,
+            x: warningStartM,
+            x2: dangerStartM,
             fillColor: toRgba(warningHex, isDark ? 0.14 : 0.09),
             borderColor: toRgba(warningHex, isDark ? 0.65 : 0.55),
             strokeDashArray: 4,
             labelText: t.curve.cautionZoneLabel,
-            minLabelSpanCm: 2.5,
+            minLabelSpanM: 25,
             labelColor: isDark ? '#fff7e6' : '#ad4e00',
             labelBg: isDark ? 'rgba(250, 173, 20, 0.25)' : 'rgba(255, 251, 230, 0.92)',
             labelBorder: toRgba(warningHex, isDark ? 0.75 : 0.65),
@@ -438,16 +680,16 @@ export const BrakingCurveCard: React.FC<BrakingCurveCardProps> = ({
       }
 
       // 2) Khung vùng Đèn đỏ (Bắt buộc Hãm khẩn cấp)
-      if (nearestCm - dangerStartCm > 0.3) {
+      if (nearestM - dangerStartM > 3) {
         xaxisAnnotations.push(
           buildZoneAnnotation({
-            x: dangerStartCm,
-            x2: nearestCm,
+            x: dangerStartM,
+            x2: nearestM,
             fillColor: toRgba(errorHex, isDark ? 0.14 : 0.09),
             borderColor: toRgba(errorHex, isDark ? 0.65 : 0.55),
             strokeDashArray: 4,
             labelText: t.curve.dangerZoneLabel,
-            minLabelSpanCm: 4.5,
+            minLabelSpanM: 45,
             labelColor: isDark ? '#fff1f0' : '#a8071a',
             labelBg: isDark ? 'rgba(255, 77, 79, 0.25)' : 'rgba(255, 241, 240, 0.92)',
             labelBorder: toRgba(errorHex, isDark ? 0.75 : 0.65),
@@ -456,16 +698,16 @@ export const BrakingCurveCard: React.FC<BrakingCurveCardProps> = ({
       }
 
       // 3) Khu sau khi qua vật cản (kẻ sọc chéo - chưa tính tới)
-      if (nearestCm < MODEL_LENGTH_CM) {
+      if (nearestM < MODEL_LENGTH_M) {
         xaxisAnnotations.push(
           buildZoneAnnotation({
-            x: nearestCm,
-            x2: MODEL_LENGTH_CM,
+            x: nearestM,
+            x2: MODEL_LENGTH_M,
             fillColor: `url(#${HATCH_PATTERN_ID})`,
             borderColor: toRgba(textTertiaryHex, isDark ? 0.45 : 0.35),
             strokeDashArray: 3,
             labelText: t.curve.postObstacleZoneLabel,
-            minLabelSpanCm: 18,
+            minLabelSpanM: 180,
             labelColor: textSecondaryHex,
             labelBg: isDark ? 'rgba(30, 41, 59, 0.88)' : 'rgba(255, 255, 255, 0.92)',
             labelBorder: toRgba(textTertiaryHex, isDark ? 0.55 : 0.45),
@@ -476,12 +718,12 @@ export const BrakingCurveCard: React.FC<BrakingCurveCardProps> = ({
       }
 
       xaxisAnnotations.push({
-        x: nearestCm,
+        x: nearestM,
         borderColor: errorHex,
         borderWidth: 2,
         strokeDashArray: 4,
         label: {
-          text: `${t.obstacleCaption} ${nearestBlocking.positionCm.toFixed(0)} cm`,
+          text: `${t.obstacleCaption} ${Math.round(nearestBlocking.positionM)} m`,
           borderColor: errorHex,
           orientation: 'horizontal',
           position: 'top',
@@ -497,9 +739,9 @@ export const BrakingCurveCard: React.FC<BrakingCurveCardProps> = ({
       });
     }
 
-    secondaryObstaclesAhead.forEach((obs) => {
+    secondaryObsPositions.forEach((obsPosM) => {
       xaxisAnnotations.push({
-        x: obs.positionCm,
+        x: obsPosM,
         borderColor: errorHex,
         opacity: 0.4,
         borderWidth: 1.5,
@@ -519,12 +761,54 @@ export const BrakingCurveCard: React.FC<BrakingCurveCardProps> = ({
           enabled: false,
         },
         events: {
-          mounted: handleChartRender,
-          updated: handleChartRender,
+          mounted: syncVisualOverlays,
+          updated: syncVisualOverlays,
+          zoomed: (_chart, opts) => {
+            const xMin =
+              typeof opts?.xaxis?.min === 'number' && Number.isFinite(opts.xaxis.min)
+                ? opts.xaxis.min
+                : zoomViewRef.current.xMin;
+            const xMax =
+              typeof opts?.xaxis?.max === 'number' && Number.isFinite(opts.xaxis.max)
+                ? opts.xaxis.max
+                : zoomViewRef.current.xMax;
+            const yOpt = opts?.yaxis?.[0];
+            const yMin =
+              typeof yOpt?.min === 'number' && Number.isFinite(yOpt.min)
+                ? yOpt.min
+                : zoomViewRef.current.yMin;
+            const yMax =
+              typeof yOpt?.max === 'number' && Number.isFinite(yOpt.max)
+                ? yOpt.max
+                : zoomViewRef.current.yMax;
+            const isNarrowed =
+              xMax - xMin < MODEL_LENGTH_M - 0.01 || yMax - yMin < MAX_SPEED_KMH - 0.01;
+            zoomViewRef.current = { xMin, xMax, yMin, yMax, zoomed: isNarrowed };
+            syncVisualOverlays();
+            if (pendingLiveSyncRef.current || pendingOptionsSyncRef.current) {
+              window.requestAnimationFrame(flushDeferredLiveUpdate);
+            }
+          },
+          scrolled: (_chart, opts) => {
+            if (opts?.xaxis) {
+              zoomViewRef.current.xMin = opts.xaxis.min;
+              zoomViewRef.current.xMax = opts.xaxis.max;
+            }
+            syncVisualOverlays();
+          },
+          beforeResetZoom: () => {
+            zoomViewRef.current = {
+              xMin: 0,
+              xMax: MODEL_LENGTH_M,
+              yMin: 0,
+              yMax: MAX_SPEED_KMH,
+              zoomed: false,
+            };
+          },
         },
         zoom: {
           enabled: true,
-          type: 'x',
+          type: 'xy',
           allowMouseWheelZoom: 'auto',
         },
         toolbar: {
@@ -583,8 +867,6 @@ export const BrakingCurveCard: React.FC<BrakingCurveCardProps> = ({
         dashArray: ['6 4', 0, 0],
       },
       markers: {
-        // Giữ size = 0 cho mọi chuỗi line để ApexCharts luôn cập nhật moveDynamicPointOnHover & vị trí tooltip đúng theo con trỏ;
-        // chấm vị trí đầu tàu trên quỹ đạo vẽ riêng qua annotations.points.
         size: 0,
         strokeWidth: 2,
         strokeColors: bgContainerHex,
@@ -614,8 +896,8 @@ export const BrakingCurveCard: React.FC<BrakingCurveCardProps> = ({
       xaxis: {
         type: 'numeric',
         min: 0,
-        max: MODEL_LENGTH_CM,
-        tickAmount: 4,
+        max: MODEL_LENGTH_M,
+        tickAmount: X_TICK_AMOUNT,
         crosshairs: {
           show: true,
           stroke: {
@@ -630,7 +912,19 @@ export const BrakingCurveCard: React.FC<BrakingCurveCardProps> = ({
             fontFamily: FONT,
             fontSize: '11px',
           },
-          formatter: (val) => `${Math.round(Number(val))} cm`,
+          formatter: (val) => {
+            const gl = (chartRef.current as unknown as ApexRuntimeInternal | null)?.w?.globals;
+            const xMin =
+              typeof gl?.minX === 'number' && Number.isFinite(gl.minX)
+                ? gl.minX
+                : zoomViewRef.current.xMin;
+            const xMax =
+              typeof gl?.maxX === 'number' && Number.isFinite(gl.maxX)
+                ? gl.maxX
+                : zoomViewRef.current.xMax;
+            const xSpan = Math.abs(xMax - xMin);
+            return `${formatZoomAxisNumber(Number(val), xSpan, X_TICK_AMOUNT)} m`;
+          },
         },
         axisBorder: {
           color: borderHex,
@@ -651,14 +945,32 @@ export const BrakingCurveCard: React.FC<BrakingCurveCardProps> = ({
       yaxis: {
         min: 0,
         max: MAX_SPEED_KMH,
-        tickAmount: 7,
+        tickAmount: Y_TICK_AMOUNT,
+        forceNiceScale: false,
         labels: {
           style: {
             colors: textTertiaryHex,
             fontFamily: FONT,
             fontSize: '11px',
           },
-          formatter: (val) => `${Math.round(val)}`,
+          formatter: (val) => {
+            const gl = (chartRef.current as unknown as ApexRuntimeInternal | null)?.w?.globals;
+            const yScale = gl?.yAxisScale?.[0];
+            const yMin =
+              typeof yScale?.niceMin === 'number' && Number.isFinite(yScale.niceMin)
+                ? yScale.niceMin
+                : typeof gl?.minY === 'number' && Number.isFinite(gl.minY)
+                ? gl.minY
+                : zoomViewRef.current.yMin;
+            const yMax =
+              typeof yScale?.niceMax === 'number' && Number.isFinite(yScale.niceMax)
+                ? yScale.niceMax
+                : typeof gl?.maxY === 'number' && Number.isFinite(gl.maxY)
+                ? gl.maxY
+                : zoomViewRef.current.yMax;
+            const ySpan = Math.abs(yMax - yMin);
+            return formatZoomAxisNumber(Number(val), ySpan, Y_TICK_AMOUNT);
+          },
         },
         title: {
           text: t.curve.yAxis,
@@ -696,19 +1008,7 @@ export const BrakingCurveCard: React.FC<BrakingCurveCardProps> = ({
       },
       annotations: {
         xaxis: xaxisAnnotations,
-        points: [
-          {
-            x: Number(sim.trainPositionCm.toFixed(2)),
-            y: Number(sim.currentSpeedKmh.toFixed(1)),
-            marker: {
-              size: 6,
-              fillColor: dotColorHex,
-              strokeColor: bgContainerHex,
-              strokeWidth: 2,
-              shape: 'circle',
-            },
-          },
-        ],
+        points: [],
       },
     };
   }, [
@@ -716,20 +1016,19 @@ export const BrakingCurveCard: React.FC<BrakingCurveCardProps> = ({
     warningHex,
     errorHex,
     successHex,
-    dotColorHex,
     bgContainerHex,
     textSecondaryHex,
     textTertiaryHex,
     borderHex,
     hasBlockingAhead,
-    nearestBlocking,
-    nearestCm,
-    zoneMetrics.warningHorizonCm,
-    zoneMetrics.dangerThresholdCm,
-    handleChartRender,
-    secondaryObstaclesAhead,
-    sim.trainPositionCm,
-    sim.currentSpeedKmh,
+    nearestBlocking?.id,
+    nearestBlocking?.positionM,
+    nearestM,
+    zoneMetrics.warningHorizonM,
+    zoneMetrics.dangerThresholdM,
+    syncVisualOverlays,
+    flushDeferredLiveUpdate,
+    secondaryObsPositions,
     t.obstacleCaption,
     t.curve.xAxis,
     t.curve.yAxis,
@@ -739,7 +1038,110 @@ export const BrakingCurveCard: React.FC<BrakingCurveCardProps> = ({
     t.curve.postObstacleZoneLabel,
   ]);
 
-  // Tổng hợp bảng & nội dung CSV khớp hoàn chỉnh cả đường cong hãm và quỹ đạo tàu chạy
+  staticOptionsRef.current = staticOptions;
+
+  // Khởi tạo ApexCharts một lần và hủy gọn khi unmount
+  useEffect(() => {
+    const mountEl = chartMountRef.current;
+    if (!mountEl) return;
+
+    const initialOpts: ApexOptions = {
+      ...(staticOptionsRef.current as ApexOptions),
+      series: seriesRef.current,
+    };
+    const chart = new ApexCharts(mountEl, initialOpts);
+    chartRef.current = chart;
+    lastSeriesRef.current = seriesRef.current;
+    mountedOptionsRef.current = staticOptionsRef.current;
+    void chart.render();
+
+    const handleGlobalRelease = () => {
+      pointerActiveRef.current = false;
+      if (pendingLiveSyncRef.current || pendingOptionsSyncRef.current) {
+        window.requestAnimationFrame(flushDeferredLiveUpdate);
+      }
+    };
+    window.addEventListener('pointerup', handleGlobalRelease);
+    window.addEventListener('pointercancel', handleGlobalRelease);
+    window.addEventListener('blur', handleGlobalRelease);
+
+    return () => {
+      window.removeEventListener('pointerup', handleGlobalRelease);
+      window.removeEventListener('pointercancel', handleGlobalRelease);
+      window.removeEventListener('blur', handleGlobalRelease);
+      if (throttledSyncTimerRef.current !== null) {
+        window.clearTimeout(throttledSyncTimerRef.current);
+        throttledSyncTimerRef.current = null;
+      }
+      chartRef.current = null;
+      mountedOptionsRef.current = null;
+      try {
+        chart.destroy();
+      } catch {
+        // Bỏ qua lỗi khi cleanup DOM đã gỡ
+      }
+    };
+  }, [flushDeferredLiveUpdate]);
+
+  // Cập nhật các tùy chọn cấu trúc (theme, vật cản, vùng cảnh báo) và bảo toàn khung zoom hiện tại
+  useEffect(() => {
+    const chart = chartRef.current;
+    if (!chart || mountedOptionsRef.current === staticOptions) return;
+    const internal = chart as unknown as ApexRuntimeInternal;
+    if (pointerActiveRef.current || internal.w?.interact?.mousedown) {
+      pendingOptionsSyncRef.current = true;
+      return;
+    }
+
+    pendingOptionsSyncRef.current = false;
+    mountedOptionsRef.current = staticOptions;
+
+    const z = zoomViewRef.current;
+    const nextOpts: ApexOptions = z.zoomed
+      ? {
+          ...staticOptions,
+          xaxis: { ...(staticOptions.xaxis as Record<string, unknown>), min: z.xMin, max: z.xMax },
+          yaxis: { ...(staticOptions.yaxis as Record<string, unknown>), min: z.yMin, max: z.yMax },
+        }
+      : staticOptions;
+
+    void chart.updateOptions(nextOpts, false, false).then(() => syncVisualOverlays());
+  }, [staticOptions, syncVisualOverlays]);
+
+  // Cập nhật chấm tàu ở 60fps và đồng bộ quỹ đạo mượt mà mà không làm gián đoạn thao tác kéo zoom
+  useEffect(() => {
+    const chart = chartRef.current;
+    if (!chart) return;
+    const internal = chart as unknown as ApexRuntimeInternal;
+    syncVisualOverlays();
+
+    if (pointerActiveRef.current || internal.w?.interact?.mousedown) {
+      pendingLiveSyncRef.current = true;
+      return;
+    }
+
+    if (!sim.running) {
+      flushDeferredLiveUpdate();
+      return;
+    }
+
+    const throttleMs = zoomViewRef.current.zoomed ? 160 : 100;
+    const elapsed = performance.now() - lastSeriesSyncAtRef.current;
+    if (elapsed >= throttleMs) {
+      flushDeferredLiveUpdate();
+      return;
+    }
+
+    pendingLiveSyncRef.current = true;
+    if (throttledSyncTimerRef.current === null) {
+      throttledSyncTimerRef.current = window.setTimeout(() => {
+        throttledSyncTimerRef.current = null;
+        flushDeferredLiveUpdate();
+      }, throttleMs - elapsed);
+    }
+  }, [series, sim.running, sim.trainPositionM, sim.currentSpeedKmh, dotColorHex, bgContainerHex, syncVisualOverlays, flushDeferredLiveUpdate]);
+
+  // Tổng hợp bảng & nội dung CSV thống nhất đơn vị mét (0..800 m)
   const csvBundle = useMemo(() => {
     const byX = new Map<number, CsvPreviewRow>();
     const getOrCreate = (x: number) => {
@@ -748,8 +1150,7 @@ export const BrakingCurveCard: React.FC<BrakingCurveCardProps> = ({
       if (!row) {
         row = {
           key: String(rx),
-          positionCm: rx,
-          meters: Math.round(rx * SCALE_METERS_PER_CM),
+          positionM: rx,
           serviceKmh: null,
           emergencyKmh: null,
           trailKmh: null,
@@ -769,10 +1170,9 @@ export const BrakingCurveCard: React.FC<BrakingCurveCardProps> = ({
       getOrCreate(p.x).trailKmh = p.y;
     });
 
-    const sortedRows = Array.from(byX.values()).sort((a, b) => a.positionCm - b.positionCm);
+    const sortedRows = Array.from(byX.values()).sort((a, b) => a.positionM - b.positionM);
     const headers = [
       t.curve.csvPosCol,
-      t.curve.csvActualMetersCol,
       `${t.curve.serviceCurve} (km/h)`,
       `${t.curve.emergencyCurve} (km/h)`,
       `${t.curve.trainTrail} (km/h)`,
@@ -781,8 +1181,7 @@ export const BrakingCurveCard: React.FC<BrakingCurveCardProps> = ({
       headers.join(','),
       ...sortedRows.map((r) =>
         [
-          r.positionCm,
-          r.meters,
+          r.positionM,
           r.serviceKmh ?? '',
           r.emergencyKmh ?? '',
           r.trailKmh ?? '',
@@ -889,7 +1288,17 @@ export const BrakingCurveCard: React.FC<BrakingCurveCardProps> = ({
       window.clearTimeout(timerId);
       if (innerRaf) window.cancelAnimationFrame(innerRaf);
     };
-  }, [detailModalOpen, detailFormat, isDark, options, series, sim.running, capturePreview]);
+  }, [
+    detailModalOpen,
+    detailFormat,
+    isDark,
+    staticOptions,
+    series,
+    sim.running,
+    sim.trainPositionM,
+    sim.currentSpeedKmh,
+    capturePreview,
+  ]);
 
   const handleOpenDetails = (initialFormat: ExportFormat = 'PNG') => {
     setDetailFormat(initialFormat);
@@ -974,6 +1383,9 @@ export const BrakingCurveCard: React.FC<BrakingCurveCardProps> = ({
       <div
         ref={chartWrapRef}
         className="hsr-apex-wrap"
+        onPointerDownCapture={() => {
+          pointerActiveRef.current = true;
+        }}
         style={
           {
             minHeight: 270,
@@ -983,14 +1395,7 @@ export const BrakingCurveCard: React.FC<BrakingCurveCardProps> = ({
           } as React.CSSProperties
         }
       >
-        <ReactApexChart
-          type="line"
-          options={options}
-          series={series}
-          height={270}
-          width="100%"
-          chartRef={chartRef}
-        />
+        <div ref={chartMountRef} style={{ width: '100%', minHeight: 270 }} />
       </div>
 
       <Modal
@@ -1046,7 +1451,7 @@ export const BrakingCurveCard: React.FC<BrakingCurveCardProps> = ({
         <Flex vertical gap={12} style={{ paddingTop: 4 }}>
           <Flex justify="space-between" align="center" wrap="wrap" gap={8}>
             <Typography.Text type="secondary" className="hsr-tabular" style={{ fontSize: 13 }}>
-              {`${t.curve.currentState}: ${sim.trainPositionCm.toFixed(1)} cm (${Math.round(sim.currentSpeedKmh)} km/h)`}
+              {`${t.curve.currentState}: ${sim.trainPositionM.toFixed(1)} m (${Math.round(sim.currentSpeedKmh)} km/h)`}
             </Typography.Text>
             <Segmented<ExportFormat>
               value={detailFormat}
@@ -1133,25 +1538,16 @@ export const BrakingCurveCard: React.FC<BrakingCurveCardProps> = ({
               <Table<CsvPreviewRow>
                 size="small"
                 pagination={{ pageSize: 6, showSizeChanger: false }}
-                scroll={{ x: 640 }}
+                scroll={{ x: 560 }}
                 dataSource={csvBundle.rows}
                 columns={[
                   {
                     title: t.curve.csvPosCol,
-                    dataIndex: 'positionCm',
-                    key: 'positionCm',
-                    width: 90,
+                    dataIndex: 'positionM',
+                    key: 'positionM',
+                    width: 110,
                     render: (v: number) => (
-                      <span className="hsr-tabular">{v.toFixed(1)}</span>
-                    ),
-                  },
-                  {
-                    title: t.curve.csvActualMetersCol,
-                    dataIndex: 'meters',
-                    key: 'meters',
-                    width: 115,
-                    render: (v: number) => (
-                      <span className="hsr-tabular">{v.toLocaleString('vi-VN')}</span>
+                      <span className="hsr-tabular">{v.toFixed(2).replace(/\.00$/, '.0')}</span>
                     ),
                   },
                   {

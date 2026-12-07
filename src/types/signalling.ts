@@ -18,12 +18,12 @@ export type ScenarioId =
 export interface ObstacleItem {
   id: string;
   track: ObstacleTrack;
-  positionCm: number;
+  positionM: number;
   type: ObstacleType;
 }
 
 export interface TrajectoryPoint {
-  x: number; // Vị trí đầu tàu (cm)
+  x: number; // Vị trí đầu tàu (m)
   y: number; // Tốc độ tàu (km/h)
 }
 
@@ -36,7 +36,7 @@ export interface SimulationState {
   targetSpeedKmh: number;
   currentSpeedKmh: number;
   trainTrack: TrackId;
-  trainPositionCm: number; // Vị trí đầu tàu trên đoạn ray 0..80 cm
+  trainPositionM: number; // Vị trí đầu tàu trên đoạn ray 0..800 m
   brakeMode: BrakeMode;
   decelerationMs2: number;
   obstacles: ObstacleItem[];
@@ -52,12 +52,8 @@ export interface BrakingMetrics {
   speedMs: number;
   serviceBrakeDistM: number;
   emergencyBrakeDistM: number;
-  serviceBrakeDistCm: number;
-  emergencyBrakeDistCm: number;
   warningHorizonM: number;
-  warningHorizonCm: number;
   dangerThresholdM: number;
-  dangerThresholdCm: number;
 }
 
 export interface SignallingEvaluation {
@@ -65,7 +61,6 @@ export interface SignallingEvaluation {
   atpCeilingKmh: number;
   nearestObstacle: ObstacleItem | null;
   distanceToObstacleM: number | null;
-  distanceToObstacleCm: number | null;
   timeToImpactSec: number | null;
   onActiveRoute: boolean;
   hasAnyBlockingObstacle: boolean;
@@ -86,5 +81,5 @@ export interface EventLogEntry {
   code: string;
   message: string;
   speedKmh: number;
-  distanceCm: number | null;
+  distanceM: number | null;
 }

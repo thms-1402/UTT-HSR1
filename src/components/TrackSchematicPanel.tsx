@@ -23,16 +23,16 @@ import {
 } from 'antd';
 import { ObstacleRadialMenu, type RadialMenuAnchor } from './ObstacleRadialMenu';
 import {
-  CROSSOVER_END_CM,
-  CROSSOVER_START_CM,
-  getBlockIndexForCm,
+  CROSSOVER_END_M,
+  CROSSOVER_START_M,
+  getBlockIndexForM,
   getCrossoverGeometry,
   getProjectedTrackAt,
   isObstacleOnProjectedRoute,
-  MODEL_LENGTH_CM,
+  MODEL_LENGTH_M,
   SENSOR_NODES,
   SIGNAL_MASTS,
-  TRAIN_LENGTH_CM,
+  TRAIN_LENGTH_M,
 } from '../engine/physics';
 import type { TranslationPack } from '../i18n/translations';
 import type {
@@ -54,9 +54,9 @@ interface TrackSchematicPanelProps {
   onSelectObstacle: (id: string) => void;
   onTrainTrackChange: (track: TrackId) => void;
   onSpeedChange: (speedKmh: number) => void;
-  onTrainPosChange: (cm: number) => void;
-  onAddObstacle: (track: ObstacleTrack, positionCm: number) => void;
-  onMoveObstacle: (id: string, track: ObstacleTrack, positionCm: number) => void;
+  onTrainPosChange: (m: number) => void;
+  onAddObstacle: (track: ObstacleTrack, positionM: number) => void;
+  onMoveObstacle: (id: string, track: ObstacleTrack, positionM: number) => void;
   onUpdateObstacle: (id: string, patch: Partial<Omit<ObstacleItem, 'id'>>) => void;
   onRemoveObstacle: (id: string) => void;
   onClearAllObstacles: () => void;
@@ -71,16 +71,16 @@ const SLIDER_TOOLTIP_DISABLED = {
   formatter: null,
 };
 const SPEED_MARKS = { 0: '0', 150: '150', 300: '300', 350: '350' };
-const TRAIN_POS_MARKS = { 0: '0', 39: 'Ghi', 80: '80 cm' };
+const TRAIN_POS_MARKS = { 0: '0', 390: 'Ghi', 800: '800 m' };
 const TRACK_LEFT_X = 64;
 const TRACK_RIGHT_X = 1544;
 const TRACK_SPAN_PX = TRACK_RIGHT_X - TRACK_LEFT_X;
 const TRACK_1_Y = 116;
 const TRACK_2_Y = 168;
 
-function cmToX(cm: number): number {
-  const clamped = Math.max(0, Math.min(MODEL_LENGTH_CM, cm));
-  return TRACK_LEFT_X + (clamped / MODEL_LENGTH_CM) * TRACK_SPAN_PX;
+function mToX(m: number): number {
+  const clamped = Math.max(0, Math.min(MODEL_LENGTH_M, m));
+  return TRACK_LEFT_X + (clamped / MODEL_LENGTH_M) * TRACK_SPAN_PX;
 }
 
 function trackToY(track: TrackId): number {
@@ -92,14 +92,14 @@ function clientToTrackCoords(
   clientX: number,
   clientY: number,
   preserveBoth = false
-): { cm: number; track: ObstacleTrack; svgY: number } {
+): { m: number; track: ObstacleTrack; svgY: number } {
   const rect = svg.getBoundingClientRect();
   const svgX = ((clientX - rect.left) / rect.width) * SVG_W;
   const svgY = ((clientY - rect.top) / rect.height) * SVG_H;
-  const rawCm = ((svgX - TRACK_LEFT_X) / TRACK_SPAN_PX) * MODEL_LENGTH_CM;
-  const cm = Math.round(Math.max(2, Math.min(MODEL_LENGTH_CM - 1, rawCm)) * 10) / 10;
+  const rawM = ((svgX - TRACK_LEFT_X) / TRACK_SPAN_PX) * MODEL_LENGTH_M;
+  const m = Math.round(Math.max(20, Math.min(MODEL_LENGTH_M - 10, rawM)));
   if (preserveBoth) {
-    return { cm, track: 'both', svgY };
+    return { m, track: 'both', svgY };
   }
   const track: ObstacleTrack =
     svgY >= TRACK_1_Y + 14 && svgY <= TRACK_2_Y - 14
@@ -107,17 +107,17 @@ function clientToTrackCoords(
       : svgY < (TRACK_1_Y + TRACK_2_Y) / 2
       ? 1
       : 2;
-  return { cm, track, svgY };
+  return { m, track, svgY };
 }
 
 function findHitObstacle(
   obstacles: ObstacleItem[],
-  cm: number,
+  m: number,
   svgY: number
 ): ObstacleItem | null {
   for (let i = obstacles.length - 1; i >= 0; i--) {
     const obs = obstacles[i];
-    if (Math.abs(obs.positionCm - cm) > 2.2) continue;
+    if (Math.abs(obs.positionM - m) > 22) continue;
     if (obs.track === 'both') {
       if (svgY >= TRACK_1_Y - 18 && svgY <= TRACK_2_Y + 18) return obs;
     } else {
@@ -210,57 +210,57 @@ export const TrackSchematicPanel: React.FC<TrackSchematicPanelProps> = ({
 
   const crossover = getCrossoverGeometry(
     sim.trainTrack,
-    sim.trainPositionCm,
+    sim.trainPositionM,
     sim.crossoverClosed
   );
 
-  const trainNoseX = cmToX(sim.trainPositionCm);
-  const trainTailX = cmToX(Math.max(0, sim.trainPositionCm - TRAIN_LENGTH_CM));
+  const trainNoseX = mToX(sim.trainPositionM);
+  const trainTailX = mToX(Math.max(0, sim.trainPositionM - TRAIN_LENGTH_M));
   const trainWidthPx = Math.max(38, trainNoseX - trainTailX);
 
   const yFrom = trackToY(crossover.fromTrack);
   const yTo = trackToY(crossover.toTrack);
   const trainY = yFrom + crossover.progress * (yTo - yFrom);
 
-  const switchDx = cmToX(CROSSOVER_END_CM) - cmToX(CROSSOVER_START_CM);
+  const switchDx = mToX(CROSSOVER_END_M) - mToX(CROSSOVER_START_M);
   const switchDy = yTo - yFrom;
   const trainAngleDeg = crossover.inSwitch
     ? (Math.atan2(switchDy, switchDx) * 180) / Math.PI
     : 0;
 
-  const warningHorizonCm = Math.min(
-    MODEL_LENGTH_CM,
-    sim.trainPositionCm + evaluation.braking.warningHorizonCm
+  const warningHorizonM = Math.min(
+    MODEL_LENGTH_M,
+    sim.trainPositionM + evaluation.braking.warningHorizonM
   );
-  const dangerEnvelopeCm = Math.min(
-    MODEL_LENGTH_CM,
-    sim.trainPositionCm + evaluation.braking.dangerThresholdCm
+  const dangerEnvelopeM = Math.min(
+    MODEL_LENGTH_M,
+    sim.trainPositionM + evaluation.braking.dangerThresholdM
   );
 
   const nearestObstacleBlockIndex = evaluation.nearestObstacle
-    ? getBlockIndexForCm(evaluation.nearestObstacle.positionCm)
+    ? getBlockIndexForM(evaluation.nearestObstacle.positionM)
     : 99;
 
   const renderEnvelopeForSpan = (
-    startCm: number,
-    endCm: number,
+    startM: number,
+    endM: number,
     halfHeight: number,
     fill: string,
     fillOpacity: number,
     dashedStroke?: string
   ) => {
-    if (endCm <= startCm) return null;
+    if (endM <= startM) return null;
 
     const segments: React.ReactNode[] = [];
 
-    if (!sim.crossoverClosed || sim.trainPositionCm >= CROSSOVER_END_CM) {
+    if (!sim.crossoverClosed || sim.trainPositionM >= CROSSOVER_END_M) {
       const y = trackToY(sim.trainTrack);
       segments.push(
         <rect
           key={`env-${halfHeight}-straight`}
-          x={cmToX(startCm)}
+          x={mToX(startM)}
           y={y - halfHeight}
-          width={cmToX(endCm) - cmToX(startCm)}
+          width={mToX(endM) - mToX(startM)}
           height={halfHeight * 2}
           rx={2}
           fill={fill}
@@ -277,14 +277,14 @@ export const TrackSchematicPanel: React.FC<TrackSchematicPanelProps> = ({
     const fromY = trackToY(crossover.fromTrack);
     const toY = trackToY(crossover.toTrack);
 
-    const preEnd = Math.min(endCm, CROSSOVER_START_CM);
-    if (preEnd > startCm) {
+    const preEnd = Math.min(endM, CROSSOVER_START_M);
+    if (preEnd > startM) {
       segments.push(
         <rect
           key={`env-${halfHeight}-pre`}
-          x={cmToX(startCm)}
+          x={mToX(startM)}
           y={fromY - halfHeight}
-          width={cmToX(preEnd) - cmToX(startCm)}
+          width={mToX(preEnd) - mToX(startM)}
           height={halfHeight * 2}
           fill={fill}
           fillOpacity={fillOpacity}
@@ -296,15 +296,15 @@ export const TrackSchematicPanel: React.FC<TrackSchematicPanelProps> = ({
       );
     }
 
-    const swStart = Math.max(startCm, CROSSOVER_START_CM);
-    const swEnd = Math.min(endCm, CROSSOVER_END_CM);
+    const swStart = Math.max(startM, CROSSOVER_START_M);
+    const swEnd = Math.min(endM, CROSSOVER_END_M);
     if (swEnd > swStart) {
-      const t1 = (swStart - CROSSOVER_START_CM) / (CROSSOVER_END_CM - CROSSOVER_START_CM);
-      const t2 = (swEnd - CROSSOVER_START_CM) / (CROSSOVER_END_CM - CROSSOVER_START_CM);
+      const t1 = (swStart - CROSSOVER_START_M) / (CROSSOVER_END_M - CROSSOVER_START_M);
+      const t2 = (swEnd - CROSSOVER_START_M) / (CROSSOVER_END_M - CROSSOVER_START_M);
       const y1 = fromY + t1 * (toY - fromY);
       const y2 = fromY + t2 * (toY - fromY);
-      const x1 = cmToX(swStart);
-      const x2 = cmToX(swEnd);
+      const x1 = mToX(swStart);
+      const x2 = mToX(swEnd);
       segments.push(
         <polygon
           key={`env-${halfHeight}-sw`}
@@ -319,14 +319,14 @@ export const TrackSchematicPanel: React.FC<TrackSchematicPanelProps> = ({
       );
     }
 
-    const postStart = Math.max(startCm, CROSSOVER_END_CM);
-    if (endCm > postStart) {
+    const postStart = Math.max(startM, CROSSOVER_END_M);
+    if (endM > postStart) {
       segments.push(
         <rect
           key={`env-${halfHeight}-post`}
-          x={cmToX(postStart)}
+          x={mToX(postStart)}
           y={toY - halfHeight}
-          width={cmToX(endCm) - cmToX(postStart)}
+          width={mToX(endM) - mToX(postStart)}
           height={halfHeight * 2}
           fill={fill}
           fillOpacity={fillOpacity}
@@ -344,8 +344,8 @@ export const TrackSchematicPanel: React.FC<TrackSchematicPanelProps> = ({
   const handlePointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
     if (!svgRef.current) return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
-    const { cm, track, svgY } = clientToTrackCoords(svgRef.current, e.clientX, e.clientY);
-    const hit = findHitObstacle(sim.obstacles, cm, svgY);
+    const { m, track, svgY } = clientToTrackCoords(svgRef.current, e.clientX, e.clientY);
+    const hit = findHitObstacle(sim.obstacles, m, svgY);
 
     if (hit) {
       e.currentTarget.setPointerCapture(e.pointerId);
@@ -360,7 +360,7 @@ export const TrackSchematicPanel: React.FC<TrackSchematicPanelProps> = ({
     } else if (radialState) {
       setRadialState(null);
     } else {
-      onAddObstacle(track, cm);
+      onAddObstacle(track, m);
     }
   };
 
@@ -372,13 +372,13 @@ export const TrackSchematicPanel: React.FC<TrackSchematicPanelProps> = ({
       if (radialState) setRadialState(null);
       setDragState((prev) => (prev ? { ...prev, hasDragged: true } : prev));
     }
-    const { cm, track } = clientToTrackCoords(
+    const { m, track } = clientToTrackCoords(
       svgRef.current,
       e.clientX,
       e.clientY,
       dragState.preserveBoth
     );
-    onMoveObstacle(dragState.id, track, cm);
+    onMoveObstacle(dragState.id, track, m);
   };
 
   const handlePointerUp = (e: React.PointerEvent<SVGSVGElement>) => {
@@ -387,7 +387,7 @@ export const TrackSchematicPanel: React.FC<TrackSchematicPanelProps> = ({
       const obs = sim.obstacles.find((o) => o.id === dragState.id);
       if (obs) {
         const rect = svgRef.current.getBoundingClientRect();
-        const ox = cmToX(obs.positionCm);
+        const ox = mToX(obs.positionM);
         const oy =
           obs.track === 'both'
             ? (TRACK_1_Y + TRACK_2_Y) / 2
@@ -522,8 +522,8 @@ export const TrackSchematicPanel: React.FC<TrackSchematicPanelProps> = ({
         >
           {/* 16 phân đoạn đường ray */}
           {Array.from({ length: 16 }).map((_, idx) => {
-            const x1 = cmToX(idx * 5);
-            const x2 = cmToX((idx + 1) * 5);
+            const x1 = mToX(idx * 50);
+            const x2 = mToX((idx + 1) * 50);
             const midX = (x1 + x2) / 2;
             const isTrainBlock = evaluation.activeBlockIndex === idx;
             const isActiveRouteObsBlock =
@@ -591,7 +591,7 @@ export const TrackSchematicPanel: React.FC<TrackSchematicPanelProps> = ({
 
           {/* Tà vẹt */}
           {Array.from({ length: 161 }).map((_, step) => {
-            const x = cmToX(step * 0.5);
+            const x = mToX(step * 5);
             return (
               <g key={`sl-${step}`}>
                 <line
@@ -617,19 +617,19 @@ export const TrackSchematicPanel: React.FC<TrackSchematicPanelProps> = ({
           {/* Ray 01 và Ray 02 theo 16 phân đoạn & nhiều vật cản */}
           {([1, 2] as TrackId[]).map((trackId) =>
             Array.from({ length: 16 }).map((_, idx) => {
-              const segStartCm = idx * 5;
-              const segEndCm = (idx + 1) * 5;
-              const segMidCm = (segStartCm + segEndCm) / 2;
-              const x1 = cmToX(segStartCm);
-              const x2 = cmToX(segEndCm);
+              const segStartM = idx * 50;
+              const segEndM = (idx + 1) * 50;
+              const segMidM = (segStartM + segEndM) / 2;
+              const x1 = mToX(segStartM);
+              const x2 = mToX(segEndM);
               const y = trackToY(trackId);
 
               const projectedOnThisTrack =
                 getProjectedTrackAt(
                   sim.trainTrack,
-                  sim.trainPositionCm,
+                  sim.trainPositionM,
                   sim.crossoverClosed,
-                  segMidCm
+                  segMidM
                 ) === trackId;
 
               const isTrainBlock =
@@ -641,7 +641,7 @@ export const TrackSchematicPanel: React.FC<TrackSchematicPanelProps> = ({
               const obsInSeg = sim.obstacles.filter(
                 (obs) =>
                   (obs.track === 'both' || obs.track === trackId) &&
-                  getBlockIndexForCm(obs.positionCm) === idx
+                  getBlockIndexForM(obs.positionM) === idx
               );
               const hasActiveObsInSeg = obsInSeg.some((obs) =>
                 isObstacleOnProjectedRoute(sim, obs)
@@ -683,7 +683,7 @@ export const TrackSchematicPanel: React.FC<TrackSchematicPanelProps> = ({
             })
           )}
 
-          {/* Ghi chuyển ray tương tác trực tiếp (35 - 43 cm) */}
+          {/* Ghi chuyển ray tương tác trực tiếp (350 - 430 m) */}
           <g
             style={{ cursor: 'pointer' }}
             onPointerDown={(e) => {
@@ -692,16 +692,16 @@ export const TrackSchematicPanel: React.FC<TrackSchematicPanelProps> = ({
             }}
           >
             <rect
-              x={cmToX(CROSSOVER_START_CM) - 10}
+              x={mToX(CROSSOVER_START_M) - 10}
               y={TRACK_1_Y - 8}
-              width={cmToX(CROSSOVER_END_CM) - cmToX(CROSSOVER_START_CM) + 20}
+              width={mToX(CROSSOVER_END_M) - mToX(CROSSOVER_START_M) + 20}
               height={TRACK_2_Y - TRACK_1_Y + 16}
               fill="transparent"
             />
             <line
-              x1={cmToX(CROSSOVER_START_CM)}
+              x1={mToX(CROSSOVER_START_M)}
               y1={TRACK_1_Y}
-              x2={cmToX(CROSSOVER_END_CM)}
+              x2={mToX(CROSSOVER_END_M)}
               y2={TRACK_2_Y}
               stroke={
                 sim.crossoverClosed && crossover.fromTrack === 1
@@ -716,9 +716,9 @@ export const TrackSchematicPanel: React.FC<TrackSchematicPanelProps> = ({
               }
             />
             <line
-              x1={cmToX(CROSSOVER_START_CM)}
+              x1={mToX(CROSSOVER_START_M)}
               y1={TRACK_2_Y}
-              x2={cmToX(CROSSOVER_END_CM)}
+              x2={mToX(CROSSOVER_END_M)}
               y2={TRACK_1_Y}
               stroke={
                 sim.crossoverClosed && crossover.fromTrack === 2
@@ -734,7 +734,7 @@ export const TrackSchematicPanel: React.FC<TrackSchematicPanelProps> = ({
             />
 
             <g
-              transform={`translate(${(cmToX(CROSSOVER_START_CM) + cmToX(CROSSOVER_END_CM)) / 2 - 44}, ${TRACK_2_Y + 8})`}
+              transform={`translate(${(mToX(CROSSOVER_START_M) + mToX(CROSSOVER_END_M)) / 2 - 44}, ${TRACK_2_Y + 8})`}
             >
               <rect
                 width={88}
@@ -763,16 +763,16 @@ export const TrackSchematicPanel: React.FC<TrackSchematicPanelProps> = ({
           {/* Vùng giám sát khoảng cách hãm dọc theo tuyến chạy */}
           {sim.currentSpeedKmh > 2 &&
             renderEnvelopeForSpan(
-              sim.trainPositionCm,
-              warningHorizonCm,
+              sim.trainPositionM,
+              warningHorizonM,
               8,
               token.colorWarning,
               0.18
             )}
           {sim.currentSpeedKmh > 2 &&
             renderEnvelopeForSpan(
-              sim.trainPositionCm,
-              dangerEnvelopeCm,
+              sim.trainPositionM,
+              dangerEnvelopeM,
               5.5,
               token.colorError,
               0.26,
@@ -781,7 +781,7 @@ export const TrackSchematicPanel: React.FC<TrackSchematicPanelProps> = ({
 
           {/* Các điểm cảm biến dọc ray */}
           {SENSOR_NODES.map((sensor) => {
-            const sx = cmToX(sensor.positionCm);
+            const sx = mToX(sensor.positionM);
             const triggered = evaluation.triggeredSensors.includes(sensor.label);
             return (
               <g key={sensor.id}>
@@ -816,7 +816,7 @@ export const TrackSchematicPanel: React.FC<TrackSchematicPanelProps> = ({
 
           {/* 5 cột đèn tín hiệu S1..S5 tại Đ4, Đ7, Đ10, Đ13, Đ16 */}
           {SIGNAL_MASTS.map((mast, i) => {
-            const sx = cmToX(mast.positionCm);
+            const sx = mToX(mast.positionM);
             const sigAspect = evaluation.blockSignals[i] ?? 'safe';
             return (
               <g key={mast.id} transform={`translate(${sx}, ${TRACK_1_Y - 62})`}>
@@ -864,13 +864,13 @@ export const TrackSchematicPanel: React.FC<TrackSchematicPanelProps> = ({
 
           {/* Khoảng cách từ đầu tàu tới vật cản gần nhất trên tuyến chạy */}
           {evaluation.nearestObstacle &&
-            evaluation.distanceToObstacleCm !== null &&
-            cmToX(evaluation.nearestObstacle.positionCm) > trainNoseX + 12 && (
+            evaluation.distanceToObstacleM !== null &&
+            mToX(evaluation.nearestObstacle.positionM) > trainNoseX + 12 && (
               <g>
                 <line
                   x1={trainNoseX}
                   y1={46}
-                  x2={cmToX(evaluation.nearestObstacle.positionCm)}
+                  x2={mToX(evaluation.nearestObstacle.positionM)}
                   y2={46}
                   stroke={aspectColorMap[evaluation.aspect]}
                   strokeWidth={1.4}
@@ -885,17 +885,17 @@ export const TrackSchematicPanel: React.FC<TrackSchematicPanelProps> = ({
                   strokeWidth={1.4}
                 />
                 <line
-                  x1={cmToX(evaluation.nearestObstacle.positionCm)}
+                  x1={mToX(evaluation.nearestObstacle.positionM)}
                   y1={41}
-                  x2={cmToX(evaluation.nearestObstacle.positionCm)}
+                  x2={mToX(evaluation.nearestObstacle.positionM)}
                   y2={51}
                   stroke={aspectColorMap[evaluation.aspect]}
                   strokeWidth={1.4}
                 />
                 <rect
-                  x={(trainNoseX + cmToX(evaluation.nearestObstacle.positionCm)) / 2 - 72}
+                  x={(trainNoseX + mToX(evaluation.nearestObstacle.positionM)) / 2 - 44}
                   y={29}
-                  width={144}
+                  width={88}
                   height={18}
                   rx={4}
                   fill={palette.calloutBg}
@@ -903,7 +903,7 @@ export const TrackSchematicPanel: React.FC<TrackSchematicPanelProps> = ({
                   strokeWidth={1}
                 />
                 <text
-                  x={(trainNoseX + cmToX(evaluation.nearestObstacle.positionCm)) / 2}
+                  x={(trainNoseX + mToX(evaluation.nearestObstacle.positionM)) / 2}
                   y={41.5}
                   textAnchor="middle"
                   fill={token.colorText}
@@ -911,7 +911,7 @@ export const TrackSchematicPanel: React.FC<TrackSchematicPanelProps> = ({
                   fontFamily={FONT}
                   fontWeight={600}
                 >
-                  {`${Math.round(evaluation.distanceToObstacleM ?? 0).toLocaleString('vi-VN')} m (${evaluation.distanceToObstacleCm.toFixed(1)} cm)`}
+                  {`${Math.round(evaluation.distanceToObstacleM)} m`}
                 </text>
               </g>
             )}
@@ -986,7 +986,7 @@ export const TrackSchematicPanel: React.FC<TrackSchematicPanelProps> = ({
           {/* Tất cả các vật cản trên đường ray */}
           {sim.obstacles.map((obs, idx) => {
             const isDual = obs.track === 'both';
-            const ox = cmToX(obs.positionCm);
+            const ox = mToX(obs.positionM);
             const oy = isDual ? (TRACK_1_Y + TRACK_2_Y) / 2 : trackToY(obs.track as TrackId);
             const onRoute = isObstacleOnProjectedRoute(sim, obs);
             const isSelected = obs.id === selectedObstacleId;
@@ -1096,7 +1096,7 @@ export const TrackSchematicPanel: React.FC<TrackSchematicPanelProps> = ({
                         fontFamily={FONT}
                         fontWeight={600}
                       >
-                        {`#${idx + 1} (2 ray). ${obs.positionCm.toFixed(0)} cm`}
+                        {`#${idx + 1} (2 ray). ${obs.positionM.toFixed(0)} m`}
                       </text>
                     </g>
                   </>
@@ -1193,7 +1193,7 @@ export const TrackSchematicPanel: React.FC<TrackSchematicPanelProps> = ({
                         fontFamily={FONT}
                         fontWeight={600}
                       >
-                        {`#${idx + 1}. ${obs.positionCm.toFixed(0)} cm`}
+                        {`#${idx + 1}. ${obs.positionM.toFixed(0)} m`}
                       </text>
                     </g>
                   </>
@@ -1202,7 +1202,7 @@ export const TrackSchematicPanel: React.FC<TrackSchematicPanelProps> = ({
             );
           })}
 
-          {/* Thước đo mô hình 80 cm */}
+          {/* Thước đo tuyến đường ray 800 m */}
           <g transform="translate(0, 226)">
             <line
               x1={TRACK_LEFT_X}
@@ -1230,11 +1230,11 @@ export const TrackSchematicPanel: React.FC<TrackSchematicPanelProps> = ({
             />
 
             {Array.from({ length: 17 }).map((_, i) => {
-              const cm = i * 5;
-              const x = cmToX(cm);
-              const major = cm % 10 === 0;
+              const m = i * 50;
+              const x = mToX(m);
+              const major = m % 100 === 0;
               return (
-                <g key={`cm-${cm}`}>
+                <g key={`m-${m}`}>
                   <line
                     x1={x}
                     y1={major ? 6 : 9}
@@ -1252,7 +1252,7 @@ export const TrackSchematicPanel: React.FC<TrackSchematicPanelProps> = ({
                       fontSize={10}
                       fontFamily={FONT}
                     >
-                      {cm} cm
+                      {m} m
                     </text>
                   )}
                 </g>
@@ -1264,7 +1264,7 @@ export const TrackSchematicPanel: React.FC<TrackSchematicPanelProps> = ({
               fill={token.colorPrimary}
             />
             {sim.obstacles.map((obs) => {
-              const ox = cmToX(obs.positionCm);
+              const ox = mToX(obs.positionM);
               return (
                 <polygon
                   key={`pin-${obs.id}`}
@@ -1297,17 +1297,17 @@ export const TrackSchematicPanel: React.FC<TrackSchematicPanelProps> = ({
 
         <Space size={16}>
           <Typography.Text type="secondary" style={{ fontSize: 12.5 }}>
-            {t.metrics.trainPosCm}:{' '}
+            {t.metrics.trainPosM}:{' '}
             <Typography.Text strong className="hsr-tabular">
-              {sim.trainPositionCm.toFixed(1)} cm
+              {sim.trainPositionM.toFixed(1)} m
             </Typography.Text>
           </Typography.Text>
 
           <Typography.Text type="secondary" style={{ fontSize: 12.5 }}>
-            {t.metrics.obstaclePosCm}:{' '}
+            {t.metrics.obstaclePosM}:{' '}
             <Typography.Text strong className="hsr-tabular">
               {evaluation.nearestObstacle
-                ? `${evaluation.nearestObstacle.positionCm.toFixed(1)} cm`
+                ? `${evaluation.nearestObstacle.positionM.toFixed(1)} m`
                 : sim.obstacles.length > 0
                 ? `${sim.obstacles.length} vật cản`
                 : '-'}
@@ -1394,7 +1394,7 @@ export const TrackSchematicPanel: React.FC<TrackSchematicPanelProps> = ({
                         : {}),
                     }}
                   >
-                    {`#${idx + 1}. ${trackLabel}. ${obs.positionCm.toFixed(1)} cm · ${t.obstacleTypes[obs.type]}`}
+                    {`#${idx + 1}. ${trackLabel}. ${obs.positionM.toFixed(1)} m · ${t.obstacleTypes[obs.type]}`}
                   </Tag>
                 );
               })}
@@ -1455,14 +1455,14 @@ export const TrackSchematicPanel: React.FC<TrackSchematicPanelProps> = ({
             <Flex justify="space-between" align="center" style={{ marginBottom: 4 }}>
               <Typography.Text>{t.controls.trainPosManual}</Typography.Text>
               <Typography.Text strong className="hsr-tabular" style={{ color: token.colorPrimary }}>
-                {sim.trainPositionCm.toFixed(1)} / {MODEL_LENGTH_CM} cm
+                {sim.trainPositionM.toFixed(1)} / {MODEL_LENGTH_M} m
               </Typography.Text>
             </Flex>
             <Slider
               min={0}
-              max={MODEL_LENGTH_CM}
-              step={0.5}
-              value={sim.trainPositionCm}
+              max={MODEL_LENGTH_M}
+              step={1}
+              value={sim.trainPositionM}
               onChange={onTrainPosChange}
               marks={TRAIN_POS_MARKS}
               tooltip={SLIDER_TOOLTIP_DISABLED}

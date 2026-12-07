@@ -56,7 +56,7 @@ export const EventLogPanel: React.FC<EventLogPanelProps> = ({ t, logs, onClear }
       render: (_, record) => (
         <Typography.Text className="hsr-tabular" style={{ fontSize: 12 }}>
           {`${Math.round(record.speedKmh)} km/h${
-            record.distanceCm !== null ? `. ${record.distanceCm.toFixed(1)} cm` : ''
+            record.distanceM !== null ? `. ${record.distanceM.toFixed(1)} m` : ''
           }`}
         </Typography.Text>
       ),

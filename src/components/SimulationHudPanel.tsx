@@ -374,8 +374,8 @@ export const SimulationHudPanel: React.FC<SimulationHudPanelProps> = ({
                   className="hsr-tabular"
                 />
                 <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                  {evaluation.distanceToObstacleCm !== null
-                    ? `${evaluation.distanceToObstacleCm.toFixed(1)} cm`
+                  {evaluation.distanceToObstacleM !== null
+                    ? `${evaluation.distanceToObstacleM.toFixed(1)} m`
                     : t.metrics.clearAhead}
                 </Typography.Text>
               </Card>
@@ -390,7 +390,7 @@ export const SimulationHudPanel: React.FC<SimulationHudPanelProps> = ({
                   className="hsr-tabular"
                 />
                 <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                  {`${evaluation.braking.serviceBrakeDistCm.toFixed(1)} cm. ${t.metrics.emergencyBrakeDist}: ${Math.round(evaluation.braking.emergencyBrakeDistM)} m`}
+                  {`${t.metrics.emergencyBrakeDist}: ${Math.round(evaluation.braking.emergencyBrakeDistM)} m`}
                 </Typography.Text>
               </Card>
             </Col>
