@@ -556,10 +556,12 @@ export function evaluateSignalling(state: SimulationState): SignallingEvaluation
   };
 }
 
+export const SIM_TIME_SCALE = 54;
+
 /**
- * Cập nhật chuyển động tàu theo bước thời gian dtSec, tích hợp giảm tốc vào đường cong & dốc đồi núi EN 13803:2017.
+ * Thực hiện một bước nhỏ mô phỏng ở tỉ lệ thời gian nhanh để giữ độ chính xác vật lý khi tăng tốc độ phát.
  */
-export function stepSimulation(prev: SimulationState, dtSec: number): SimulationState {
+function stepSimulationSubstep(prev: SimulationState, dtSec: number): SimulationState {
   if (!prev.running) return prev;
 
   const evaluation = evaluateSignalling(prev);
@@ -587,8 +589,7 @@ export function stepSimulation(prev: SimulationState, dtSec: number): Simulation
   let decel = 0;
   let decelSource: DecelSource = 'none';
 
-  const simTimeScale = 18;
-  const dtScaled = dtSec * simTimeScale;
+  const dtScaled = dtSec * SIM_TIME_SCALE;
 
   if (prev.collisionOccurred) {
     speedMs = 0;
@@ -759,6 +760,21 @@ export function stepSimulation(prev: SimulationState, dtSec: number): Simulation
     dangerActive: nextDangerActive,
     trailPoints: nextTrail,
   };
+}
+
+/**
+ * Cập nhật chuyển động tàu theo bước thời gian dtSec (chia bước nhỏ khi cần), tích hợp giảm tốc EN 13803:2017.
+ */
+export function stepSimulation(prev: SimulationState, dtSec: number): SimulationState {
+  if (!prev.running || dtSec <= 0) return prev;
+  const substeps = Math.max(1, Math.min(10, Math.ceil((dtSec * SIM_TIME_SCALE) / 0.45)));
+  const subDt = dtSec / substeps;
+  let state = prev;
+  for (let i = 0; i < substeps; i++) {
+    if (!state.running) break;
+    state = stepSimulationSubstep(state, subDt);
+  }
+  return state;
 }
 
 export interface AutoAtpConfig {

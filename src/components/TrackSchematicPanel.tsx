@@ -10,8 +10,10 @@ import {
 import {
   Button,
   Card,
+  Col,
   Flex,
   Modal,
+  Row,
   Segmented,
   Slider,
   Space,
@@ -71,9 +73,12 @@ interface TrackSchematicPanelProps {
 }
 
 const FONT = "'Be Vietnam Pro', sans-serif";
-const SVG_W = 1600;
-const CURVE_SVG_H = 704;
+const STRAIGHT_SVG_W = 1600;
 const STRAIGHT_SVG_H = 290;
+const LOOP_SVG_W = 860;
+const LOOP_SVG_H = 460;
+const PROF_SVG_W = 728;
+const PROF_SVG_H = 460;
 
 const SLIDER_TOOLTIP_DISABLED = {
   open: false,
@@ -83,7 +88,7 @@ const SPEED_MARKS = { 0: '0', 150: '150', 300: '300', 350: '350' };
 const TRAIN_POS_MARKS = {
   0: '0',
   390: 'Ghi',
-  1700: 'Đỉnh đèo',
+  1700: '1700 m',
   3000: '3000 m',
 };
 const STRAIGHT_POS_MARKS = {
@@ -100,11 +105,11 @@ const ST_SPAN_PX = ST_RIGHT_X - ST_LEFT_X;
 const ST_TRACK_1_Y = 116;
 const ST_TRACK_2_Y = 168;
 
-// Hằng số cho chế độ Đường cong (vòng lặp 3000 m EN 13803 + trắc dọc đồi núi)
-const PLAN_CENTER_X = SVG_W / 2;
-const PLAN_TOP = 52;
-const PLAN_BOTTOM = 412;
-const PLAN_MAX_W = 1120;
+// Hằng số cho sơ đồ vòng lặp 3000 m EN 13803 (cột trái)
+const PLAN_CENTER_X = LOOP_SVG_W / 2;
+const PLAN_TOP = 64;
+const PLAN_BOTTOM = 392;
+const PLAN_MAX_W = 710;
 const PLAN_MAX_H = PLAN_BOTTOM - PLAN_TOP;
 const PLAN_SCALE = Math.min(
   PLAN_MAX_W / Math.max(1, ALIGNMENT_BOUNDS.widthM),
@@ -115,11 +120,12 @@ const PLAN_MID_Y_M = (ALIGNMENT_BOUNDS.minY + ALIGNMENT_BOUNDS.maxY) / 2;
 const PLAN_CENTER_Y = (PLAN_TOP + PLAN_BOTTOM) / 2;
 const RAIL_HALF_GAP_PX = 14;
 
-const PROF_LEFT_X = 96;
-const PROF_RIGHT_X = 1504;
+// Hằng số cho biểu đồ trắc dọc địa hình & vị trí tàu (cột phải)
+const PROF_LEFT_X = 64;
+const PROF_RIGHT_X = 696;
 const PROF_SPAN_PX = PROF_RIGHT_X - PROF_LEFT_X;
-const PROF_BASE_Y = 634;
-const PROF_TOP_Y = 534;
+const PROF_TOP_Y = 92;
+const PROF_BASE_Y = 380;
 const PROF_ELEV_MAX_M = Math.max(25, Math.ceil(ALIGNMENT_BOUNDS.maxElevationM + 2));
 
 function straightMToX(m: number): number {
@@ -220,7 +226,7 @@ function clientToStraightCoords(
   clampMarginM = 10
 ): { m: number; track: ObstacleTrack; trainTrack: TrackId; svgX: number; svgY: number } {
   const rect = svg.getBoundingClientRect();
-  const svgX = ((clientX - rect.left) / rect.width) * SVG_W;
+  const svgX = ((clientX - rect.left) / rect.width) * STRAIGHT_SVG_W;
   const svgY = ((clientY - rect.top) / rect.height) * STRAIGHT_SVG_H;
   const rawM = ((svgX - ST_LEFT_X) / ST_SPAN_PX) * MODEL_LENGTH_M;
   const m = Math.round(Math.max(clampMarginM, Math.min(MODEL_LENGTH_M - clampMarginM, rawM)));
@@ -247,8 +253,8 @@ function clientToLoopCoords(
   minDistPx: number;
 } {
   const rect = svg.getBoundingClientRect();
-  const svgX = ((clientX - rect.left) / rect.width) * SVG_W;
-  const svgY = ((clientY - rect.top) / rect.height) * CURVE_SVG_H;
+  const svgX = ((clientX - rect.left) / rect.width) * LOOP_SVG_W;
+  const svgY = ((clientY - rect.top) / rect.height) * LOOP_SVG_H;
 
   let bestS = 0;
   let bestDistSq = Infinity;
@@ -572,7 +578,8 @@ export const TrackSchematicPanel: React.FC<TrackSchematicPanelProps> = ({
   }, []);
 
   const trainPose = getTrainRenderPose(sim);
-  const svgH = sim.trackMode === 'straight' ? STRAIGHT_SVG_H : CURVE_SVG_H;
+  const svgW = sim.trackMode === 'straight' ? STRAIGHT_SVG_W : LOOP_SVG_W;
+  const svgH = sim.trackMode === 'straight' ? STRAIGHT_SVG_H : LOOP_SVG_H;
   const crossover = getCrossoverGeometry(
     sim.trainTrack,
     sim.trainPositionM,
@@ -584,7 +591,7 @@ export const TrackSchematicPanel: React.FC<TrackSchematicPanelProps> = ({
     if (e.pointerType === 'mouse' && e.button !== 0) return;
 
     const rect = svgRef.current.getBoundingClientRect();
-    const svgX = ((e.clientX - rect.left) / rect.width) * SVG_W;
+    const svgX = ((e.clientX - rect.left) / rect.width) * svgW;
     const svgY = ((e.clientY - rect.top) / rect.height) * svgH;
 
     // 1) Ưu tiên nhận diện kéo thả trực tiếp đoàn tàu (đổi vị trí & đổi Ray 01/02)
@@ -711,7 +718,7 @@ export const TrackSchematicPanel: React.FC<TrackSchematicPanelProps> = ({
         setRadialState({
           seq: radialSeqRef.current,
           obstacleId: obs.id,
-          x: rect.left + (ox / SVG_W) * rect.width,
+          x: rect.left + (ox / svgW) * rect.width,
           y: rect.top + (oy / svgH) * rect.height,
         });
       }
@@ -783,7 +790,7 @@ export const TrackSchematicPanel: React.FC<TrackSchematicPanelProps> = ({
   const renderSpeedPill = () => (
     <g
       style={{ pointerEvents: 'none' }}
-      transform={`translate(${Math.max(8, Math.min(SVG_W - 84, trainPose.x - 36))}, ${Math.max(8, trainPose.y - 29)})`}
+      transform={`translate(${Math.max(8, Math.min(svgW - 84, trainPose.x - 36))}, ${Math.max(8, trainPose.y - 29)})`}
     >
       <rect
         x={0}
@@ -1475,7 +1482,7 @@ export const TrackSchematicPanel: React.FC<TrackSchematicPanelProps> = ({
             const ox = straightMToX(obs.positionM);
             return <polygon key={`st-pin-${obs.id}`} points={`${ox},10 ${ox - 4.5},2 ${ox + 4.5},2`} fill={token.colorError} />;
           })}
-          <text x={SVG_W / 2} y={44} textAnchor="middle" fill={token.colorText} fontSize={11.5} fontFamily={FONT} fontWeight={600}>
+          <text x={STRAIGHT_SVG_W / 2} y={44} textAnchor="middle" fill={token.colorText} fontSize={11.5} fontFamily={FONT} fontWeight={600}>
             {`${t.modelAndTrackStraightCaption}. ${t.recommendedScaleStraightNote}`}
           </text>
         </g>
@@ -1532,28 +1539,10 @@ export const TrackSchematicPanel: React.FC<TrackSchematicPanelProps> = ({
         ? Math.ceil(evaluation.distanceToObstacleM / BLOCK_LENGTH_M)
         : 99;
 
-    const summitPt = loopPointAt(1700, 0);
     const startPt = loopPointAt(18, -RAIL_HALF_GAP_PX - 22);
-    const profTrainX = profMToX(sim.trainPositionM);
-    const profTrainY = elevToY(evaluation.en13803.elevationM);
 
     return (
       <>
-        {/* Hình bóng địa hình đồi núi phía sau phần đỉnh đèo */}
-        <g opacity={0.85}>
-          <path
-            d={`M ${summitPt.x - 245},${summitPt.y + 72} L ${summitPt.x - 140},${summitPt.y - 24} L ${summitPt.x - 45},${summitPt.y + 18} L ${summitPt.x + 25},${summitPt.y - 36} L ${summitPt.x + 165},${summitPt.y + 62}`}
-            fill="none"
-            stroke={palette.mountainOutline}
-            strokeWidth={1.6}
-            strokeDasharray="6 4"
-          />
-          <polygon
-            points={`${summitPt.x + 25},${summitPt.y - 36} ${summitPt.x + 12},${summitPt.y - 20} ${summitPt.x + 38},${summitPt.y - 18}`}
-            fill={palette.mountainOutline}
-          />
-        </g>
-
         {/* Vùng đường cong EN 13803 */}
         {curveStaticGeometry.curveMarkers.map((curve) => (
           <polyline
@@ -1761,48 +1750,6 @@ export const TrackSchematicPanel: React.FC<TrackSchematicPanelProps> = ({
           </g>
         </g>
 
-        {/* Thẻ thông số 3 đường cong EN 13803 */}
-        {curveStaticGeometry.curveMarkers.map((curve, idx) => {
-          const bx = idx === 2 ? 56 : 1296;
-          const by = idx === 1 ? 76 : idx === 0 ? 252 : 190;
-          const bw = 228;
-          const anchor = loopPointAt(curve.midM, RAIL_HALF_GAP_PX + 2);
-          const lineStartX = idx === 2 ? bx + bw : bx;
-          const lineStartY = by + 20;
-          return (
-            <g key={`card-${curve.id}`}>
-              <line
-                x1={lineStartX}
-                y1={lineStartY}
-                x2={anchor.x}
-                y2={anchor.y}
-                stroke={token.colorPrimary}
-                strokeOpacity={0.35}
-                strokeDasharray="3 3"
-                strokeWidth={1}
-              />
-              <circle cx={anchor.x} cy={anchor.y} r={3} fill={token.colorPrimary} fillOpacity={0.55} />
-              <g transform={`translate(${bx}, ${by})`}>
-                <rect
-                  width={bw}
-                  height={40}
-                  rx={6}
-                  fill={palette.calloutBg}
-                  fillOpacity={0.96}
-                  stroke={token.colorBorderSecondary}
-                  strokeWidth={1}
-                />
-                <text x={10} y={16} fill={token.colorText} fontSize={10.5} fontFamily={FONT} fontWeight={700}>
-                  {`${curve.name} · R = ${curve.radiusM} m`}
-                </text>
-                <text x={10} y={31} fill={token.colorPrimary} fontSize={9.5} fontFamily={FONT} fontWeight={600} className="hsr-tabular">
-                  {`EN 13803: D=${curve.cantMm}mm · V≤${Math.round(curve.maxSpeedKmh)} km/h`}
-                </text>
-              </g>
-            </g>
-          );
-        })}
-
         {/* Điểm xuất phát 0 ≡ 3000 m */}
         <g transform={`translate(${startPt.x}, ${startPt.y - 8})`}>
           <rect
@@ -1864,100 +1811,313 @@ export const TrackSchematicPanel: React.FC<TrackSchematicPanelProps> = ({
           );
           return renderObstacle(obs, idx, pt.x, pt.y, pt.headingSvgDeg);
         })}
+      </>
+    );
+  };
 
-        {/* Trắc dọc Đồi núi & Biểu đồ Độ dốc (0 – 3000 m) */}
-        <g>
-          <line x1={PROF_LEFT_X - 20} y1={486} x2={PROF_RIGHT_X + 20} y2={486} stroke={token.colorBorderSecondary} strokeWidth={1} />
-          <text x={PROF_LEFT_X} y={506} fill={token.colorTextSecondary} fontSize={10.5} fontFamily={FONT} fontWeight={600}>
-            Trắc dọc Đồi núi & Độ dốc tuyến (EN 13803:2017 · Mục 6.14–6.16)
-          </text>
+  /** Render biểu đồ cao độ đồi núi và vị trí tàu bên phải (chế độ Đường cong) */
+  const renderMountainProfileSvgContent = () => {
+    const profTrainX = profMToX(sim.trainPositionM);
+    const profTrainY = elevToY(evaluation.en13803.elevationM);
+    const dxPerMeter = PROF_SPAN_PX / MODEL_LENGTH_M;
+    const dyPerMeter =
+      -(evaluation.en13803.gradePermille / 1000) *
+      ((PROF_BASE_Y - PROF_TOP_Y) / PROF_ELEV_MAX_M);
+    const slopeAngleDeg = (Math.atan2(dyPerMeter, dxPerMeter) * 180) / Math.PI;
+    const trainBadgeX = Math.max(
+      PROF_LEFT_X + 54,
+      Math.min(PROF_RIGHT_X - 54, profTrainX)
+    );
+    const trainBadgeY = Math.max(PROF_TOP_Y - 6, profTrainY - 30);
+    const accentColor =
+      sim.brakeMode !== 'none'
+        ? token.colorError
+        : sim.decelSource === 'en13803_curve'
+        ? token.colorWarning
+        : token.colorPrimary;
+    const accentBg =
+      sim.brakeMode !== 'none'
+        ? token.colorErrorBg
+        : sim.decelSource === 'en13803_curve'
+        ? token.colorWarningBg
+        : token.colorPrimaryBg;
+    const accentBorder =
+      sim.brakeMode !== 'none'
+        ? token.colorErrorBorder
+        : sim.decelSource === 'en13803_curve'
+        ? token.colorWarningBorder
+        : token.colorPrimaryBorder;
 
-          {CURVE_SUMMARIES.map((c) => (
-            <g key={`prof-c-${c.id}`}>
-              <rect
-                x={profMToX(c.startM)}
-                y={PROF_TOP_Y - 12}
-                width={profMToX(c.endM) - profMToX(c.startM)}
-                height={PROF_BASE_Y - PROF_TOP_Y + 12}
-                fill={token.colorPrimary}
-                fillOpacity={0.05}
-                stroke={token.colorPrimary}
-                strokeOpacity={0.18}
-                strokeDasharray="3 3"
-                strokeWidth={1}
-              />
+    return (
+      <>
+        <text
+          x={24}
+          y={32}
+          fill={token.colorText}
+          fontSize={12}
+          fontFamily={FONT}
+          fontWeight={700}
+        >
+          Biểu đồ cao độ tàu & Trắc dọc tuyến (EN 13803:2017)
+        </text>
+        <text
+          x={PROF_RIGHT_X}
+          y={32}
+          textAnchor="end"
+          fill={token.colorTextSecondary}
+          fontSize={11}
+          fontFamily={FONT}
+          fontWeight={600}
+          className="hsr-tabular"
+        >
+          {`Cao độ: ${evaluation.en13803.elevationM.toFixed(1)} m · Dốc: ${
+            evaluation.en13803.gradePermille >= 0 ? '+' : ''
+          }${evaluation.en13803.gradePermille.toFixed(1)}‰`}
+        </text>
+
+        {/* Lưới độ cao tham chiếu (0 m, +10 m, +20 m) */}
+        {[0, 10, 20].map((elev) => {
+          const gy = elevToY(elev);
+          return (
+            <g key={`elev-grid-${elev}`}>
+              {elev > 0 && (
+                <line
+                  x1={PROF_LEFT_X}
+                  y1={gy}
+                  x2={PROF_RIGHT_X}
+                  y2={gy}
+                  stroke={palette.gridLine}
+                  strokeDasharray="4 4"
+                  strokeWidth={1}
+                />
+              )}
               <text
-                x={(profMToX(c.startM) + profMToX(c.endM)) / 2}
-                y={PROF_TOP_Y - 1}
-                textAnchor="middle"
+                x={PROF_LEFT_X - 8}
+                y={gy + 3.5}
+                textAnchor="end"
                 fill={token.colorTextTertiary}
-                fontSize={9}
+                fontSize={10}
                 fontFamily={FONT}
-                fontWeight={600}
+                className="hsr-tabular"
               >
-                {`${c.name} (R${c.radiusM})`}
+                {elev === 0 ? '0 m' : `+${elev} m`}
               </text>
             </g>
-          ))}
+          );
+        })}
 
-          <path d={curveStaticGeometry.elevationPath} fill={palette.hillFill} />
-          <path d={curveStaticGeometry.elevationLine} fill="none" stroke={palette.hillStroke} strokeWidth={2.2} />
+        {/* Vùng các đoạn cong EN 13803 (chỉ giữ thông số kỹ thuật R) */}
+        {CURVE_SUMMARIES.map((c) => (
+          <g key={`prof-c-${c.id}`}>
+            <rect
+              x={profMToX(c.startM)}
+              y={PROF_TOP_Y - 14}
+              width={profMToX(c.endM) - profMToX(c.startM)}
+              height={PROF_BASE_Y - PROF_TOP_Y + 14}
+              fill={token.colorPrimary}
+              fillOpacity={0.05}
+              stroke={token.colorPrimary}
+              strokeOpacity={0.2}
+              strokeDasharray="3 3"
+              strokeWidth={1}
+            />
+            <text
+              x={(profMToX(c.startM) + profMToX(c.endM)) / 2}
+              y={PROF_TOP_Y - 22}
+              textAnchor="middle"
+              fill={token.colorPrimary}
+              fontSize={10}
+              fontFamily={FONT}
+              fontWeight={600}
+              className="hsr-tabular"
+            >
+              {c.name}
+            </text>
+          </g>
+        ))}
 
-          <text x={profMToX(350)} y={PROF_BASE_Y - 7} textAnchor="middle" fill={token.colorTextSecondary} fontSize={9.5} fontFamily={FONT}>
-            Bằng phẳng 0‰
-          </text>
-          <text x={profMToX(1170)} y={elevToY(11.4) - 8} textAnchor="middle" fill={token.colorWarning} fontSize={9.5} fontFamily={FONT} fontWeight={600}>
-            Lên đồi +30‰ (Rv 6000m)
-          </text>
-          <text x={profMToX(1700)} y={elevToY(23.7) + 17} textAnchor="middle" fill={token.colorPrimary} fontSize={9.5} fontFamily={FONT} fontWeight={700}>
-            Đỉnh đèo +23.7 m (Rv 8000 m)
-          </text>
-          <text x={profMToX(2230)} y={elevToY(11.4) - 8} textAnchor="middle" fill={token.colorError} fontSize={9.5} fontFamily={FONT} fontWeight={600}>
-            Xuống dốc -30‰
-          </text>
+        {/* Đường biên dạng đồi núi */}
+        <path d={curveStaticGeometry.elevationPath} fill={palette.hillFill} />
+        <path
+          d={curveStaticGeometry.elevationLine}
+          fill="none"
+          stroke={palette.hillStroke}
+          strokeWidth={2.5}
+        />
 
-          <line x1={PROF_LEFT_X} y1={PROF_BASE_Y} x2={PROF_RIGHT_X} y2={PROF_BASE_Y} stroke={token.colorBorder} strokeWidth={1.4} />
-          {Array.from({ length: 13 }).map((_, i) => {
-            const m = i * 250;
-            const x = profMToX(m);
-            const major = m % 500 === 0;
-            return (
-              <g key={`pm-${m}`}>
-                <line
-                  x1={x}
-                  y1={major ? PROF_BASE_Y - 5 : PROF_BASE_Y - 2}
-                  x2={x}
-                  y2={PROF_BASE_Y + 4}
-                  stroke={major ? token.colorTextSecondary : token.colorBorder}
-                  strokeWidth={1.2}
-                />
-                {major && (
-                  <text x={x} y={PROF_BASE_Y + 17} textAnchor="middle" fill={token.colorTextSecondary} fontSize={10} fontFamily={FONT} className="hsr-tabular">
-                    {m} m
-                  </text>
-                )}
-              </g>
-            );
-          })}
+        {/* Thông số độ dốc & đường cong đứng */}
+        <text
+          x={profMToX(300)}
+          y={PROF_BASE_Y - 10}
+          textAnchor="middle"
+          fill={token.colorTextSecondary}
+          fontSize={10.5}
+          fontFamily={FONT}
+          className="hsr-tabular"
+        >
+          0‰
+        </text>
+        <text
+          x={profMToX(1010)}
+          y={elevToY(15.2)}
+          textAnchor="middle"
+          fill={token.colorWarning}
+          fontSize={10.5}
+          fontFamily={FONT}
+          fontWeight={600}
+          className="hsr-tabular"
+        >
+          +30‰ · Rv 6000 m
+        </text>
+        <text
+          x={profMToX(1700)}
+          y={elevToY(23.7) + 36}
+          textAnchor="middle"
+          fill={token.colorPrimary}
+          fontSize={10.5}
+          fontFamily={FONT}
+          fontWeight={700}
+          className="hsr-tabular"
+        >
+          +23.7 m · Rv 8000 m
+        </text>
+        <text
+          x={profMToX(2290)}
+          y={elevToY(15.0)}
+          textAnchor="middle"
+          fill={token.colorError}
+          fontSize={10.5}
+          fontFamily={FONT}
+          fontWeight={600}
+          className="hsr-tabular"
+        >
+          -30‰
+        </text>
 
-          {sim.obstacles.map((obs) => {
-            const ox = profMToX(obs.positionM);
-            const oy = elevToY(getTrackSampleAt(obs.positionM).elevationM);
-            return (
-              <g key={`prof-obs-${obs.id}`}>
-                <line x1={ox} y1={oy} x2={ox} y2={PROF_BASE_Y} stroke={token.colorError} strokeDasharray="2 2" strokeWidth={1} />
-                <circle cx={ox} cy={oy} r={4} fill={token.colorError} />
-              </g>
-            );
-          })}
+        {/* Trục lý trình 0 – 3000 m */}
+        <line
+          x1={PROF_LEFT_X}
+          y1={PROF_BASE_Y}
+          x2={PROF_RIGHT_X}
+          y2={PROF_BASE_Y}
+          stroke={token.colorBorder}
+          strokeWidth={1.5}
+        />
+        {Array.from({ length: 13 }).map((_, i) => {
+          const m = i * 250;
+          const x = profMToX(m);
+          const major = m % 500 === 0;
+          return (
+            <g key={`pm-${m}`}>
+              <line
+                x1={x}
+                y1={major ? PROF_BASE_Y - 5 : PROF_BASE_Y - 2}
+                x2={x}
+                y2={PROF_BASE_Y + 5}
+                stroke={major ? token.colorTextSecondary : token.colorBorder}
+                strokeWidth={1.2}
+              />
+              {major && (
+                <text
+                  x={x}
+                  y={PROF_BASE_Y + 20}
+                  textAnchor="middle"
+                  fill={token.colorTextSecondary}
+                  fontSize={10.5}
+                  fontFamily={FONT}
+                  className="hsr-tabular"
+                >
+                  {m} m
+                </text>
+              )}
+            </g>
+          );
+        })}
 
-          <line x1={profTrainX} y1={profTrainY} x2={profTrainX} y2={PROF_BASE_Y} stroke={token.colorPrimary} strokeWidth={1.4} />
-          <circle cx={profTrainX} cy={profTrainY} r={5.5} fill={token.colorPrimary} stroke={palette.calloutBg} strokeWidth={1.8} />
+        {/* Vật cản trên mặt cắt dọc */}
+        {sim.obstacles.map((obs) => {
+          const ox = profMToX(obs.positionM);
+          const oy = elevToY(getTrackSampleAt(obs.positionM).elevationM);
+          return (
+            <g key={`prof-obs-${obs.id}`}>
+              <line
+                x1={ox}
+                y1={oy}
+                x2={ox}
+                y2={PROF_BASE_Y}
+                stroke={token.colorError}
+                strokeDasharray="3 2"
+                strokeWidth={1.2}
+              />
+              <circle
+                cx={ox}
+                cy={oy}
+                r={4.5}
+                fill={token.colorError}
+                stroke={palette.calloutBg}
+                strokeWidth={1.2}
+              />
+            </g>
+          );
+        })}
 
-          <text x={SVG_W / 2} y={PROF_BASE_Y + 38} textAnchor="middle" fill={token.colorText} fontSize={11.5} fontFamily={FONT} fontWeight={600}>
-            {`${t.modelAndTrackCaption}. ${t.recommendedScaleNote}`}
+        {/* Vị trí đoàn tàu chạy trên sườn núi */}
+        <line
+          x1={profTrainX}
+          y1={profTrainY}
+          x2={profTrainX}
+          y2={PROF_BASE_Y}
+          stroke={accentColor}
+          strokeDasharray="3 3"
+          strokeWidth={1.3}
+        />
+        <circle cx={profTrainX} cy={PROF_BASE_Y} r={3} fill={accentColor} />
+
+        <g transform={`translate(${profTrainX}, ${profTrainY}) rotate(${slopeAngleDeg})`}>
+          <path
+            d="M -18,-4.5 L -4,-4.5 Q 4,-4 9,0 Q 4,4 -4,4.5 L -18,4.5 Q -20,4.5 -20,0 Q -20,-4.5 -18,-4.5 Z"
+            fill={palette.trainBody}
+            stroke={accentColor}
+            strokeWidth={1.5}
+          />
+          <rect x={-16.5} y={-1.2} width={14} height={2.4} rx={1} fill={accentColor} />
+          <circle cx={6} cy={0} r={1.2} fill="#fef08a" />
+        </g>
+
+        <g transform={`translate(${trainBadgeX - 50}, ${trainBadgeY - 12})`}>
+          <rect
+            width={100}
+            height={20}
+            rx={token.borderRadiusSM}
+            fill={accentBg}
+            stroke={accentBorder}
+            strokeWidth={1}
+          />
+          <text
+            x={50}
+            y={13.5}
+            textAnchor="middle"
+            fill={accentColor}
+            fontSize={10}
+            fontFamily={FONT}
+            fontWeight={600}
+            className="hsr-tabular"
+          >
+            {`${Math.round(sim.currentSpeedKmh)} km/h · ${Math.round(sim.trainPositionM)} m`}
           </text>
         </g>
+
+        <text
+          x={PROF_SVG_W / 2}
+          y={PROF_BASE_Y + 46}
+          textAnchor="middle"
+          fill={token.colorText}
+          fontSize={11.5}
+          fontFamily={FONT}
+          fontWeight={600}
+        >
+          {t.recommendedScaleNote}
+        </text>
       </>
     );
   };
@@ -2033,35 +2193,95 @@ export const TrackSchematicPanel: React.FC<TrackSchematicPanelProps> = ({
         </Flex>
       }
     >
-      <div
-        style={{
-          borderRadius: token.borderRadius,
-          border: `1px solid ${token.colorBorderSecondary}`,
-          background: palette.canvasBg,
-          overflowX: 'auto',
-        }}
-      >
-        <svg
-          ref={svgRef}
-          viewBox={`0 0 ${SVG_W} ${svgH}`}
+      {sim.trackMode === 'straight' ? (
+        <div
           style={{
-            width: '100%',
-            minWidth: 960,
-            height: 'auto',
-            display: 'block',
-            cursor: dragState?.hasDragged ? 'grabbing' : 'crosshair',
-            userSelect: 'none',
+            borderRadius: token.borderRadius,
+            border: `1px solid ${token.colorBorderSecondary}`,
+            background: palette.canvasBg,
+            overflowX: 'auto',
           }}
-          onPointerDown={handlePointerDown}
-          onPointerMove={handlePointerMove}
-          onPointerUp={handlePointerUp}
-          onPointerCancel={handlePointerCancel}
         >
-          {sim.trackMode === 'straight'
-            ? renderStraightTrackSvgContent()
-            : renderCurvedLoopSvgContent()}
-        </svg>
-      </div>
+          <svg
+            ref={svgRef}
+            viewBox={`0 0 ${STRAIGHT_SVG_W} ${STRAIGHT_SVG_H}`}
+            style={{
+              width: '100%',
+              minWidth: 960,
+              height: 'auto',
+              display: 'block',
+              cursor: dragState?.hasDragged ? 'grabbing' : 'crosshair',
+              userSelect: 'none',
+            }}
+            onPointerDown={handlePointerDown}
+            onPointerMove={handlePointerMove}
+            onPointerUp={handlePointerUp}
+            onPointerCancel={handlePointerCancel}
+          >
+            {renderStraightTrackSvgContent()}
+          </svg>
+        </div>
+      ) : (
+        <Row gutter={[12, 12]} align="stretch">
+          <Col xs={24} lg={13}>
+            <div
+              style={{
+                height: '100%',
+                display: 'flex',
+                alignItems: 'center',
+                borderRadius: token.borderRadius,
+                border: `1px solid ${token.colorBorderSecondary}`,
+                background: palette.canvasBg,
+                overflow: 'hidden',
+              }}
+            >
+              <svg
+                ref={svgRef}
+                viewBox={`0 0 ${LOOP_SVG_W} ${LOOP_SVG_H}`}
+                style={{
+                  width: '100%',
+                  height: 'auto',
+                  display: 'block',
+                  cursor: dragState?.hasDragged ? 'grabbing' : 'crosshair',
+                  userSelect: 'none',
+                }}
+                onPointerDown={handlePointerDown}
+                onPointerMove={handlePointerMove}
+                onPointerUp={handlePointerUp}
+                onPointerCancel={handlePointerCancel}
+              >
+                {renderCurvedLoopSvgContent()}
+              </svg>
+            </div>
+          </Col>
+
+          <Col xs={24} lg={11}>
+            <div
+              style={{
+                height: '100%',
+                display: 'flex',
+                alignItems: 'center',
+                borderRadius: token.borderRadius,
+                border: `1px solid ${token.colorBorderSecondary}`,
+                background: palette.canvasBg,
+                overflow: 'hidden',
+              }}
+            >
+              <svg
+                viewBox={`0 0 ${PROF_SVG_W} ${PROF_SVG_H}`}
+                style={{
+                  width: '100%',
+                  height: 'auto',
+                  display: 'block',
+                  userSelect: 'none',
+                }}
+              >
+                {renderMountainProfileSvgContent()}
+              </svg>
+            </div>
+          </Col>
+        </Row>
+      )}
 
       <Flex justify="space-between" align="center" wrap="wrap" gap={10} style={{ marginTop: 10 }}>
         <Typography.Text type="secondary" style={{ fontSize: 12.5 }}>

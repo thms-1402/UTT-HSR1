@@ -107,8 +107,8 @@ const HORIZONTAL_SEGMENTS: SegmentDef[] = [
     cantEnd: 0,
   },
   {
-    name: 'Chuyển tiếp Clothoid vào Đèo Đông',
-    zoneLabel: 'Đèo Đông (Lên dốc)',
+    name: 'Chuyển tiếp Clothoid vào đoạn cong R = 200 m',
+    zoneLabel: 'Lên dốc · R200',
     length: C1_LC,
     radiusM: C1_R,
     cantMm: EN13803_NORMAL_MAX_CANT_MM,
@@ -121,8 +121,8 @@ const HORIZONTAL_SEGMENTS: SegmentDef[] = [
     cantEnd: EN13803_NORMAL_MAX_CANT_MM,
   },
   {
-    name: 'Đường cong Đèo Đông (R = 200 m)',
-    zoneLabel: 'Đèo Đông (Lên dốc)',
+    name: 'Đường cong R = 200 m',
+    zoneLabel: 'Lên dốc · R200',
     length: C1_ARC,
     radiusM: C1_R,
     cantMm: EN13803_NORMAL_MAX_CANT_MM,
@@ -135,8 +135,8 @@ const HORIZONTAL_SEGMENTS: SegmentDef[] = [
     cantEnd: EN13803_NORMAL_MAX_CANT_MM,
   },
   {
-    name: 'Chuyển tiếp Clothoid ra Đèo Đông',
-    zoneLabel: 'Đèo Đông (Lên dốc)',
+    name: 'Chuyển tiếp Clothoid ra đoạn cong R = 200 m',
+    zoneLabel: 'Lên dốc · R200',
     length: C1_LC,
     radiusM: C1_R,
     cantMm: EN13803_NORMAL_MAX_CANT_MM,
@@ -149,8 +149,8 @@ const HORIZONTAL_SEGMENTS: SegmentDef[] = [
     cantEnd: 0,
   },
   {
-    name: 'Đoạn thẳng Sườn Núi Đông',
-    zoneLabel: 'Sườn Núi (Lên dốc)',
+    name: 'Đoạn thẳng lên dốc +30‰',
+    zoneLabel: 'Lên dốc · Thẳng',
     length: MID1_STRAIGHT_LEN,
     radiusM: null,
     cantMm: 0,
@@ -163,8 +163,8 @@ const HORIZONTAL_SEGMENTS: SegmentDef[] = [
     cantEnd: 0,
   },
   {
-    name: 'Chuyển tiếp Clothoid vào Đỉnh Đèo',
-    zoneLabel: 'Đỉnh đèo (Núi cao)',
+    name: 'Chuyển tiếp Clothoid vào đoạn cong R = 450 m',
+    zoneLabel: 'Đoạn cong R450',
     length: C2_LC,
     radiusM: C2_R,
     cantMm: EN13803_NORMAL_MAX_CANT_MM,
@@ -177,8 +177,8 @@ const HORIZONTAL_SEGMENTS: SegmentDef[] = [
     cantEnd: EN13803_NORMAL_MAX_CANT_MM,
   },
   {
-    name: 'Đường cong Đỉnh Đèo (R = 450 m)',
-    zoneLabel: 'Đỉnh đèo (Núi cao)',
+    name: 'Đường cong R = 450 m',
+    zoneLabel: 'Đoạn cong R450',
     length: C2_ARC,
     radiusM: C2_R,
     cantMm: EN13803_NORMAL_MAX_CANT_MM,
@@ -191,8 +191,8 @@ const HORIZONTAL_SEGMENTS: SegmentDef[] = [
     cantEnd: EN13803_NORMAL_MAX_CANT_MM,
   },
   {
-    name: 'Chuyển tiếp Clothoid ra Đỉnh Đèo',
-    zoneLabel: 'Đỉnh đèo (Núi cao)',
+    name: 'Chuyển tiếp Clothoid ra đoạn cong R = 450 m',
+    zoneLabel: 'Đoạn cong R450',
     length: C2_LC,
     radiusM: C2_R,
     cantMm: EN13803_NORMAL_MAX_CANT_MM,
@@ -205,8 +205,8 @@ const HORIZONTAL_SEGMENTS: SegmentDef[] = [
     cantEnd: 0,
   },
   {
-    name: 'Đoạn thẳng Sườn Núi Tây',
-    zoneLabel: 'Sườn Núi (Xuống dốc)',
+    name: 'Đoạn thẳng xuống dốc -30‰',
+    zoneLabel: 'Xuống dốc · Thẳng',
     length: MID2_STRAIGHT_LEN,
     radiusM: null,
     cantMm: 0,
@@ -219,8 +219,8 @@ const HORIZONTAL_SEGMENTS: SegmentDef[] = [
     cantEnd: 0,
   },
   {
-    name: 'Chuyển tiếp Clothoid vào Thung lũng Tây',
-    zoneLabel: 'Thung lũng Tây (Xuống dốc)',
+    name: 'Chuyển tiếp Clothoid vào đoạn cong R = 235 m',
+    zoneLabel: 'Xuống dốc · R235',
     length: C3_LC,
     radiusM: C3_R,
     cantMm: EN13803_NORMAL_MAX_CANT_MM,
@@ -233,8 +233,8 @@ const HORIZONTAL_SEGMENTS: SegmentDef[] = [
     cantEnd: EN13803_NORMAL_MAX_CANT_MM,
   },
   {
-    name: 'Đường cong Thung lũng Tây (R = 235 m)',
-    zoneLabel: 'Thung lũng Tây (Xuống dốc)',
+    name: 'Đường cong R = 235 m',
+    zoneLabel: 'Xuống dốc · R235',
     length: C3_ARC,
     radiusM: C3_R,
     cantMm: EN13803_NORMAL_MAX_CANT_MM,
@@ -248,7 +248,7 @@ const HORIZONTAL_SEGMENTS: SegmentDef[] = [
   },
   {
     name: 'Chuyển tiếp Clothoid ra Ga',
-    zoneLabel: 'Thung lũng Tây (Xuống dốc)',
+    zoneLabel: 'Xuống dốc · R235',
     length: C3_LC,
     radiusM: C3_R,
     cantMm: EN13803_NORMAL_MAX_CANT_MM,
@@ -389,7 +389,7 @@ export const CURVE_SUMMARIES: HorizontalCurveSummary[] = [];
   CURVE_SUMMARIES.push(
     {
       id: 'C1',
-      name: 'Đèo Đông',
+      name: 'R = 200 m',
       startM: segmentBounds[1].startS,
       endM: segmentBounds[3].endS,
       arcStartM: segmentBounds[2].startS,
@@ -406,7 +406,7 @@ export const CURVE_SUMMARIES: HorizontalCurveSummary[] = [];
     },
     {
       id: 'C2',
-      name: 'Đỉnh Đèo',
+      name: 'R = 450 m',
       startM: segmentBounds[5].startS,
       endM: segmentBounds[7].endS,
       arcStartM: segmentBounds[6].startS,
@@ -423,7 +423,7 @@ export const CURVE_SUMMARIES: HorizontalCurveSummary[] = [];
     },
     {
       id: 'C3',
-      name: 'Thung lũng Tây',
+      name: 'R = 235 m',
       startM: segmentBounds[9].startS,
       endM: segmentBounds[11].endS,
       arcStartM: segmentBounds[10].startS,
