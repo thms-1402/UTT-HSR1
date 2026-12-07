@@ -24,6 +24,7 @@ import type { ApexOptions } from 'apexcharts';
 import {
   computeBrakingMetrics,
   getCorridorBrakingProfile,
+  getTrackSampleAt,
   isObstacleOnProjectedRoute,
   MAX_SPEED_KMH,
   MODEL_LENGTH_M,
@@ -49,6 +50,7 @@ interface CsvPreviewRow {
   positionM: number;
   serviceKmh: number | null;
   emergencyKmh: number | null;
+  en13803Kmh: number | null;
   trailKmh: number | null;
 }
 
@@ -97,7 +99,7 @@ const FONT = "'Be Vietnam Pro', -apple-system, BlinkMacSystemFont, 'Segoe UI', s
 const EXPORT_FILE_BASE = 'duong-cong-giam-sat-ham-tau';
 const HATCH_PATTERN_ID = 'hsr-post-obstacle-hatch';
 const LIVE_DOT_CLASS = 'hsr-live-train-dot';
-const X_TICK_AMOUNT = 4;
+const X_TICK_AMOUNT = 6;
 const Y_TICK_AMOUNT = 7;
 
 function toRgba(hex: string, alpha: number): string {
@@ -322,7 +324,7 @@ function renderBrakingTooltip({
       }
     }
     if (!nearest) return;
-    const maxSnapDist = idx === 2 ? Math.max(1.5, xSpan * 0.025) : Math.max(2.5, xSpan * 0.035);
+    const maxSnapDist = idx === 3 ? Math.max(2.5, xSpan * 0.025) : Math.max(11, xSpan * 0.035);
     if (minDiff > maxSnapDist) return;
 
     const color = w.globals.colors?.[idx] ?? '#282460';
@@ -492,6 +494,15 @@ export const BrakingCurveCard: React.FC<BrakingCurveCardProps> = ({
     [points]
   );
 
+  const en13803SeriesData = useMemo<TrajectoryPoint[]>(
+    () =>
+      points.map((p) => ({
+        x: Number(p.m.toFixed(2)),
+        y: Number(p.en13803LimitKmh.toFixed(2)),
+      })),
+    [points]
+  );
+
   // Quỹ đạo bao gồm lịch sử đường chạy và vị trí tàu hiện tại (1 điểm khi chưa di chuyển/sau reset)
   const trailSeriesData = useMemo<TrajectoryPoint[]>(() => {
     const base = Array.isArray(sim.trailPoints) ? sim.trailPoints : [];
@@ -520,6 +531,11 @@ export const BrakingCurveCard: React.FC<BrakingCurveCardProps> = ({
         data: emergencySeriesData,
       },
       {
+        name: t.curve.en13803Curve,
+        type: 'line' as const,
+        data: en13803SeriesData,
+      },
+      {
         name: t.curve.trainTrail,
         type: 'line' as const,
         data: trailSeriesData,
@@ -528,9 +544,11 @@ export const BrakingCurveCard: React.FC<BrakingCurveCardProps> = ({
     [
       t.curve.serviceCurve,
       t.curve.emergencyCurve,
+      t.curve.en13803Curve,
       t.curve.trainTrail,
       serviceSeriesData,
       emergencySeriesData,
+      en13803SeriesData,
       trailSeriesData,
     ]
   );
@@ -538,6 +556,7 @@ export const BrakingCurveCard: React.FC<BrakingCurveCardProps> = ({
   const warningHex = toHexColor(token.colorWarning, '#faad14');
   const errorHex = toHexColor(token.colorError, '#ff4d4f');
   const successHex = toHexColor(token.colorSuccess, '#52c41a');
+  const primaryHex = toHexColor(token.colorPrimary, '#1677ff');
   const dotColorHex =
     sim.brakeMode === 'emergency' || sim.collisionOccurred
       ? errorHex
@@ -640,9 +659,12 @@ export const BrakingCurveCard: React.FC<BrakingCurveCardProps> = ({
   }, [hatchBgRgba, hatchStripeRgba, hasBlockingAhead, nearestM]);
 
   const zoneRefSpeedKmh = sim.targetSpeedKmh;
+  const obstacleGradePermille = nearestBlocking
+    ? getTrackSampleAt(nearestBlocking.positionM).gradePermille
+    : 0;
   const zoneMetrics = useMemo(
-    () => computeBrakingMetrics(zoneRefSpeedKmh),
-    [zoneRefSpeedKmh]
+    () => computeBrakingMetrics(zoneRefSpeedKmh, obstacleGradePermille),
+    [zoneRefSpeedKmh, obstacleGradePermille]
   );
 
   // Cấu hình tĩnh của biểu đồ không chứa vị trí/vận tốc tức thời để tránh reset zoom khi đang chạy
@@ -860,11 +882,11 @@ export const BrakingCurveCard: React.FC<BrakingCurveCardProps> = ({
       theme: {
         mode: isDark ? 'dark' : 'light',
       },
-      colors: [warningHex, errorHex, successHex],
+      colors: [warningHex, errorHex, primaryHex, successHex],
       stroke: {
         curve: 'straight',
-        width: [2, 2.2, 2.8],
-        dashArray: ['6 4', 0, 0],
+        width: [2, 2.2, 1.8, 2.8],
+        dashArray: ['6 4', 0, '4 3', 0],
       },
       markers: {
         size: 0,
@@ -1016,6 +1038,7 @@ export const BrakingCurveCard: React.FC<BrakingCurveCardProps> = ({
     warningHex,
     errorHex,
     successHex,
+    primaryHex,
     bgContainerHex,
     textSecondaryHex,
     textTertiaryHex,
@@ -1141,7 +1164,7 @@ export const BrakingCurveCard: React.FC<BrakingCurveCardProps> = ({
     }
   }, [series, sim.running, sim.trainPositionM, sim.currentSpeedKmh, dotColorHex, bgContainerHex, syncVisualOverlays, flushDeferredLiveUpdate]);
 
-  // Tổng hợp bảng & nội dung CSV thống nhất đơn vị mét (0..800 m)
+  // Tổng hợp bảng & nội dung CSV thống nhất đơn vị mét (0..3000 m)
   const csvBundle = useMemo(() => {
     const byX = new Map<number, CsvPreviewRow>();
     const getOrCreate = (x: number) => {
@@ -1153,6 +1176,7 @@ export const BrakingCurveCard: React.FC<BrakingCurveCardProps> = ({
           positionM: rx,
           serviceKmh: null,
           emergencyKmh: null,
+          en13803Kmh: null,
           trailKmh: null,
         };
         byX.set(rx, row);
@@ -1166,6 +1190,9 @@ export const BrakingCurveCard: React.FC<BrakingCurveCardProps> = ({
     emergencySeriesData.forEach((p) => {
       getOrCreate(p.x).emergencyKmh = p.y;
     });
+    en13803SeriesData.forEach((p) => {
+      getOrCreate(p.x).en13803Kmh = p.y;
+    });
     trailSeriesData.forEach((p) => {
       getOrCreate(p.x).trailKmh = p.y;
     });
@@ -1175,6 +1202,7 @@ export const BrakingCurveCard: React.FC<BrakingCurveCardProps> = ({
       t.curve.csvPosCol,
       `${t.curve.serviceCurve} (km/h)`,
       `${t.curve.emergencyCurve} (km/h)`,
+      `${t.curve.en13803Curve} (km/h)`,
       `${t.curve.trainTrail} (km/h)`,
     ];
     const csvLines = [
@@ -1184,6 +1212,7 @@ export const BrakingCurveCard: React.FC<BrakingCurveCardProps> = ({
           r.positionM,
           r.serviceKmh ?? '',
           r.emergencyKmh ?? '',
+          r.en13803Kmh ?? '',
           r.trailKmh ?? '',
         ].join(',')
       ),
@@ -1196,6 +1225,7 @@ export const BrakingCurveCard: React.FC<BrakingCurveCardProps> = ({
   }, [
     serviceSeriesData,
     emergencySeriesData,
+    en13803SeriesData,
     trailSeriesData,
     t.curve,
   ]);
@@ -1561,6 +1591,13 @@ export const BrakingCurveCard: React.FC<BrakingCurveCardProps> = ({
                     title: `${t.curve.emergencyCurve}`,
                     dataIndex: 'emergencyKmh',
                     key: 'emergencyKmh',
+                    render: (v: number | null) =>
+                      v == null ? '-' : <span className="hsr-tabular">{v.toFixed(1)}</span>,
+                  },
+                  {
+                    title: `${t.curve.en13803Curve}`,
+                    dataIndex: 'en13803Kmh',
+                    key: 'en13803Kmh',
                     render: (v: number | null) =>
                       v == null ? '-' : <span className="hsr-tabular">{v.toFixed(1)}</span>,
                   },

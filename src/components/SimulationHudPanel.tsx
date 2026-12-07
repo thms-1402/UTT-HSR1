@@ -245,6 +245,11 @@ export const SimulationHudPanel: React.FC<SimulationHudPanelProps> = ({
                   : t.actions.applyServiceBrake}
               </Tag>
             )}
+            {sim.decelSource === 'en13803_curve' && (
+              <Tag color="processing" style={{ margin: 0 }}>
+                {`${t.metrics.en13803CurveDecelTag}: ${Math.round(evaluation.en13803.en13803LookaheadCeilingKmh)} km/h`}
+              </Tag>
+            )}
             <Tag
               style={
                 sim.autoAtp
@@ -416,6 +421,36 @@ export const SimulationHudPanel: React.FC<SimulationHudPanelProps> = ({
                 <div style={{ fontSize: 15, fontWeight: 600 }}>
                   {evaluation.sensorZone}
                 </div>
+              </Card>
+            </Col>
+
+            <Col xs={24} sm={12}>
+              <Card size="small">
+                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                  {t.metrics.en13803SpeedLimit}
+                </Typography.Text>
+                <div className="hsr-tabular" style={{ fontSize: 16, fontWeight: 600 }}>
+                  {`${Math.round(evaluation.en13803.en13803LookaheadCeilingKmh)} km/h`}
+                </div>
+                <Typography.Text type="secondary" style={{ fontSize: 11.5 }}>
+                  {evaluation.en13803.radiusM !== null
+                    ? `R=${Math.round(evaluation.en13803.radiusM)} m · a_q=${evaluation.en13803.lateralAccelMs2.toFixed(2)} m/s²`
+                    : `${evaluation.en13803.zoneLabel} · I=${evaluation.en13803.cantDeficiencyMm.toFixed(0)} mm`}
+                </Typography.Text>
+              </Card>
+            </Col>
+
+            <Col xs={24} sm={12}>
+              <Card size="small">
+                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                  {t.metrics.gradeAndDecel}
+                </Typography.Text>
+                <div className="hsr-tabular" style={{ fontSize: 16, fontWeight: 600 }}>
+                  {`${evaluation.en13803.gradePermille >= 0 ? '+' : ''}${evaluation.en13803.gradePermille.toFixed(1)}‰ · ${sim.decelerationMs2 > 0.05 ? `-${sim.decelerationMs2.toFixed(2)} m/s²` : '0.00 m/s²'}`}
+                </div>
+                <Typography.Text type="secondary" style={{ fontSize: 11.5 }}>
+                  {`Hãm có ích: ${evaluation.braking.effectiveServiceDecelMs2.toFixed(2)} / ${evaluation.braking.effectiveEmergencyDecelMs2.toFixed(2)} m/s²`}
+                </Typography.Text>
               </Card>
             </Col>
           </Row>

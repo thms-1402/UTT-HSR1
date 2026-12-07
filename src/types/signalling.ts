@@ -10,6 +10,13 @@ export type BrakeMode = 'none' | 'service' | 'emergency';
 
 export type AutoAtpBrakeMode = 'service' | 'emergency';
 
+export type DecelSource =
+  | 'none'
+  | 'en13803_curve'
+  | 'service'
+  | 'emergency'
+  | 'target_trim';
+
 export type ScenarioId =
   | 'brief_danger'
   | 'nominal_300'
@@ -27,6 +34,27 @@ export interface TrajectoryPoint {
   y: number; // Tốc độ tàu (km/h)
 }
 
+export interface AlignmentGeometrySnapshot {
+  segmentName: string;
+  zoneLabel: string;
+  isCurve: boolean;
+  isTransition: boolean;
+  radiusM: number | null;
+  appliedCantMm: number;
+  cantDeficiencyMm: number;
+  cantDeficiencyLimitMm: number;
+  lateralAccelMs2: number;
+  cantRateMmPerS: number;
+  cantDefRateMmPerS: number;
+  cantGradientMmPerM: number;
+  elevationM: number;
+  gradePermille: number;
+  verticalRadiusM: number | null;
+  en13803SegmentCeilingKmh: number;
+  en13803LookaheadCeilingKmh: number;
+  slopeGravityMs2: number;
+}
+
 export interface SimulationState {
   running: boolean;
   loopMode: boolean;
@@ -36,8 +64,9 @@ export interface SimulationState {
   targetSpeedKmh: number;
   currentSpeedKmh: number;
   trainTrack: TrackId;
-  trainPositionM: number; // Vị trí đầu tàu trên đoạn ray 0..800 m
+  trainPositionM: number; // Vị trí đầu tàu trên tuyến vòng lặp 0..3000 m
   brakeMode: BrakeMode;
+  decelSource: DecelSource;
   decelerationMs2: number;
   obstacles: ObstacleItem[];
   crossoverClosed: boolean;
@@ -54,6 +83,8 @@ export interface BrakingMetrics {
   emergencyBrakeDistM: number;
   warningHorizonM: number;
   dangerThresholdM: number;
+  effectiveServiceDecelMs2: number;
+  effectiveEmergencyDecelMs2: number;
 }
 
 export interface SignallingEvaluation {
@@ -67,10 +98,11 @@ export interface SignallingEvaluation {
   sensorZone: string;
   triggeredSensors: string[];
   braking: BrakingMetrics;
+  en13803: AlignmentGeometrySnapshot;
   activeBlockIndex: number;
   obstacleBlockIndices: number[];
   activeRouteObstacleBlockIndices: number[];
-  blockSignals: SignalAspect[]; // 5 cột đèn tín hiệu S1..S5 tại Đ4, Đ7, Đ10, Đ13, Đ16
+  blockSignals: SignalAspect[]; // 5 cột đèn tín hiệu S1..S5 tại Đ3, Đ7, Đ11, Đ15, Đ19
   brakeRecommended: boolean;
 }
 

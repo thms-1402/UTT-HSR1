@@ -31,9 +31,21 @@ export const HardwareDrawer: React.FC<HardwareDrawerProps> = ({
   const { token } = theme.useToken();
 
   const livePayload = {
-    chieu_dai_tuyen_m: 800,
+    chieu_dai_vong_lap_m: 3000,
+    tieu_chuan_tuyen: 'EN 13803:2017',
     toc_do_kmh: Number(sim.currentSpeedKmh.toFixed(1)),
     vi_tri_tau_m: Number(sim.trainPositionM.toFixed(2)),
+    cao_do_m: Number(evaluation.en13803.elevationM.toFixed(2)),
+    do_doc_permille: Number(evaluation.en13803.gradePermille.toFixed(1)),
+    ban_kinh_cong_m:
+      evaluation.en13803.radiusM !== null
+        ? Math.round(evaluation.en13803.radiusM)
+        : null,
+    sieu_cao_mm: Number(evaluation.en13803.appliedCantMm.toFixed(0)),
+    thieu_sieu_cao_mm: Number(evaluation.en13803.cantDeficiencyMm.toFixed(1)),
+    gia_toc_ngang_ms2: Number(evaluation.en13803.lateralAccelMs2.toFixed(2)),
+    gioi_han_en13803_kmh: Number(evaluation.en13803.en13803LookaheadCeilingKmh.toFixed(1)),
+    gia_toc_giam_toc_ms2: Number(sim.decelerationMs2.toFixed(2)),
     so_vat_can: sim.obstacles.length,
     danh_sach_vat_can: sim.obstacles.map((obs) => ({
       id: obs.id,

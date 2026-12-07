@@ -1,6 +1,7 @@
 import type {
   AutoAtpBrakeMode,
   BrakingMetrics,
+  DecelSource,
   ObstacleItem,
   ScenarioId,
   SignalAspect,
@@ -9,36 +10,58 @@ import type {
   TrackId,
   TrajectoryPoint,
 } from '../types/signalling';
+import {
+  BLOCK_COUNT,
+  BLOCK_LENGTH_M,
+  CROSSOVER_END_M,
+  CROSSOVER_START_M,
+  EN13803_COMFORT_DECEL_MS2,
+  evaluateEn13803At,
+  getTrackSampleAt,
+  GRAVITY_MS2,
+  MAX_SPEED_KMH,
+  MODEL_LENGTH_M,
+} from './alignment';
 
-export const MODEL_LENGTH_M = 800;
-export const KINEMATIC_METERS_PER_TRACK_M = 25;
-export const TRAIN_LENGTH_M = 26;
-export const CROSSOVER_START_M = 350;
-export const CROSSOVER_END_M = 430;
-export const MAX_SPEED_KMH = 350;
+export {
+  ALIGNMENT_BOUNDS,
+  BLOCK_COUNT,
+  BLOCK_LENGTH_M,
+  CROSSOVER_END_M,
+  CROSSOVER_START_M,
+  CURVE_SUMMARIES,
+  EN13803_COMFORT_DECEL_MS2,
+  getAlignmentLutPoints,
+  getTrackSampleAt,
+  MAX_SPEED_KMH,
+  MODEL_LENGTH_M,
+  TRAIN_LENGTH_M,
+} from './alignment';
 
-// Tham số động lực học tàu cao tốc
+export const KINEMATIC_METERS_PER_TRACK_M = 10;
+
+// Tham số động lực học tàu cao tốc (điều chỉnh theo gia tốc trọng trường dốc dọc g·i/1000)
 export const SERVICE_DECEL_MS2 = 1.1;
 export const EMERGENCY_DECEL_MS2 = 1.48;
 export const TRACTION_ACCEL_MS2 = 1.6;
 export const DRIVER_REACTION_SEC = 1.2;
 export const ATP_REACTION_SEC = 0.55;
 
+// 5 cảm biến và 5 cột đèn tín hiệu dọc theo vòng lặp 3000 m (cách đều 600 m tại Đ3, Đ7, Đ11, Đ15, Đ19)
 export const SENSOR_NODES = [
-  { id: 'CB1', label: 'Cảm biến 1', positionM: 175, rangeM: 120 },
-  { id: 'CB2', label: 'Cảm biến 2', positionM: 325, rangeM: 120 },
-  { id: 'CB3', label: 'Cảm biến 3', positionM: 475, rangeM: 120 },
-  { id: 'CB4', label: 'Cảm biến 4', positionM: 625, rangeM: 120 },
-  { id: 'CB5', label: 'Cảm biến 5', positionM: 775, rangeM: 120 },
+  { id: 'CB1', label: 'Cảm biến 1', positionM: 375, rangeM: 320 },
+  { id: 'CB2', label: 'Cảm biến 2', positionM: 975, rangeM: 320 },
+  { id: 'CB3', label: 'Cảm biến 3', positionM: 1575, rangeM: 320 },
+  { id: 'CB4', label: 'Cảm biến 4', positionM: 2175, rangeM: 320 },
+  { id: 'CB5', label: 'Cảm biến 5', positionM: 2775, rangeM: 320 },
 ] as const;
 
-// 5 cột đèn tín hiệu dọc tuyến: S1 (Đ4), S2 (Đ7), S3 (Đ10), S4 (Đ13), S5 (Đ16)
 export const SIGNAL_MASTS = [
-  { id: 'S1', blockIndex: 3, positionM: 175 },
-  { id: 'S2', blockIndex: 6, positionM: 325 },
-  { id: 'S3', blockIndex: 9, positionM: 475 },
-  { id: 'S4', blockIndex: 12, positionM: 625 },
-  { id: 'S5', blockIndex: 15, positionM: 775 },
+  { id: 'S1', blockIndex: 2, positionM: 375 },
+  { id: 'S2', blockIndex: 6, positionM: 975 },
+  { id: 'S3', blockIndex: 10, positionM: 1575 },
+  { id: 'S4', blockIndex: 14, positionM: 2175 },
+  { id: 'S5', blockIndex: 18, positionM: 2775 },
 ] as const;
 
 export function trackToKinematicMeters(trackM: number): number {
@@ -49,36 +72,69 @@ export function kinematicToTrackMeters(kinematicM: number): number {
   return kinematicM / KINEMATIC_METERS_PER_TRACK_M;
 }
 
+export function wrapTrackM(m: number): number {
+  return ((m % MODEL_LENGTH_M) + MODEL_LENGTH_M) % MODEL_LENGTH_M;
+}
+
 export function getBlockIndexForM(m: number): number {
-  return Math.min(15, Math.max(0, Math.floor(m / 50)));
+  const wrapped = wrapTrackM(m);
+  return Math.min(BLOCK_COUNT - 1, Math.max(0, Math.floor(wrapped / BLOCK_LENGTH_M)));
+}
+
+/** Tính gia tốc hãm hiệu dụng có xét độ dốc dọc tuyến i (‰): lên dốc hỗ trợ hãm, xuống dốc giảm lực hãm. */
+export function getSlopeCompensatedDecelMs2(
+  baseDecelMs2: number,
+  gradePermille: number
+): number {
+  const slopeGravity = GRAVITY_MS2 * (gradePermille / 1000);
+  return Math.max(0.35, baseDecelMs2 + slopeGravity);
+}
+
+/** Tính khoảng cách phía trước dọc tuyến (hỗ trợ khép vòng khi chạy tuần hoàn). */
+export function getForwardDistanceM(
+  fromM: number,
+  toM: number,
+  loopMode: boolean
+): number | null {
+  const from = wrapTrackM(fromM);
+  const to = wrapTrackM(toM);
+  if (!loopMode) {
+    if (to >= from - 20) return Math.max(0, to - from);
+    return null;
+  }
+  const wrappedDiff = (to - from + MODEL_LENGTH_M) % MODEL_LENGTH_M;
+  // Trong phạm vi 25 m ngay phía sau đầu tàu coi là vừa đi qua (không cảnh báo lặp giả)
+  if (wrappedDiff > MODEL_LENGTH_M - 25) return null;
+  return wrappedDiff;
 }
 
 /**
- * Tính quãng đường hãm thường, hãm khẩn cấp và vùng cảnh báo thống nhất trên tuyến 800 m.
+ * Tính quãng đường hãm thường, hãm khẩn cấp và vùng cảnh báo tại độ dốc hiện tại trên tuyến 3000 m.
  */
-export function computeBrakingMetrics(speedKmh: number): BrakingMetrics {
+export function computeBrakingMetrics(
+  speedKmh: number,
+  gradePermille = 0
+): BrakingMetrics {
   const speedMs = Math.max(0, speedKmh) / 3.6;
+  const effService = getSlopeCompensatedDecelMs2(SERVICE_DECEL_MS2, gradePermille);
+  const effEmergency = getSlopeCompensatedDecelMs2(EMERGENCY_DECEL_MS2, gradePermille);
 
   const rawServiceBrakeDistM =
     speedMs > 0.1
-      ? speedMs * DRIVER_REACTION_SEC + (speedMs * speedMs) / (2 * SERVICE_DECEL_MS2)
+      ? speedMs * DRIVER_REACTION_SEC + (speedMs * speedMs) / (2 * effService)
       : 0;
   const rawEmergencyBrakeDistM =
     speedMs > 0.1
-      ? speedMs * ATP_REACTION_SEC + (speedMs * speedMs) / (2 * EMERGENCY_DECEL_MS2)
+      ? speedMs * ATP_REACTION_SEC + (speedMs * speedMs) / (2 * effEmergency)
       : 0;
 
-  // Ngưỡng Đèn Vàng/Cam đặt tại Đường hãm thường (hãm thường 1,10 m/s² kịp dừng cách vật cản ~7,6 m)
-  const minSafeServiceStopDistM =
-    (speedMs * speedMs) / (2 * SERVICE_DECEL_MS2) + 190;
+  const minSafeServiceStopDistM = (speedMs * speedMs) / (2 * effService) + 190;
   const rawWarningHorizonM =
     speedMs > 0.5
       ? Math.max(260, rawServiceBrakeDistM, minSafeServiceStopDistM)
       : 260;
 
-  // Ngưỡng Đèn Đỏ đặt tại Đường hãm khẩn cấp (hãm khẩn cấp 1,48 m/s² kịp dừng cách vật cản ~7,0 m)
-  const minSafeEmergencyStopDistM =
-    (speedMs * speedMs) / (2 * EMERGENCY_DECEL_MS2) + 175;
+  const minSafeEmergencyStopDistM = (speedMs * speedMs) / (2 * effEmergency) + 175;
   const rawDangerThresholdM =
     speedMs > 0.5
       ? Math.max(150, rawEmergencyBrakeDistM, minSafeEmergencyStopDistM)
@@ -90,14 +146,52 @@ export function computeBrakingMetrics(speedKmh: number): BrakingMetrics {
     emergencyBrakeDistM: kinematicToTrackMeters(rawEmergencyBrakeDistM),
     warningHorizonM: kinematicToTrackMeters(rawWarningHorizonM),
     dangerThresholdM: kinematicToTrackMeters(rawDangerThresholdM),
+    effectiveServiceDecelMs2: effService,
+    effectiveEmergencyDecelMs2: effEmergency,
   };
+}
+
+/**
+ * Tính giới hạn tốc độ EN 13803:2017 nhìn trước trên tuyến vòng lặp (tích hợp giảm tốc êm dịu & ảnh hưởng độ dốc).
+ */
+export function getEn13803LookaheadCeilingKmh(
+  positionM: number,
+  loopMode: boolean
+): number {
+  const pos = wrapTrackM(positionM);
+  const currSample = getTrackSampleAt(pos);
+  let minAllowableKmh = currSample.isCurve
+    ? Math.max(40, currSample.en13803MaxSpeedKmh - 2.5)
+    : currSample.en13803MaxSpeedKmh;
+
+  const lookaheadM = 580;
+  const stepM = 2;
+  let cumulativeStopSq = 0;
+
+  // Tích phân động năng bước nhỏ 2 m sao cho tàu luôn hãm kịp dưới V_EN trước khi vào từng đường cong & clothoid
+  for (let d = stepM; d <= lookaheadM; d += stepM) {
+    if (!loopMode && pos + d > MODEL_LENGTH_M) break;
+    const aheadSample = getTrackSampleAt(pos + d);
+    const localComfortDecel = getSlopeCompensatedDecelMs2(
+      EN13803_COMFORT_DECEL_MS2,
+      aheadSample.gradePermille
+    );
+    cumulativeStopSq += 2 * localComfortDecel * trackToKinematicMeters(stepM);
+    const limitMs = Math.max(0, (aheadSample.en13803MaxSpeedKmh - 2.5) / 3.6);
+    const allowedAtPosMs = Math.sqrt(limitMs * limitMs + cumulativeStopSq);
+    minAllowableKmh = Math.min(minAllowableKmh, allowedAtPosMs * 3.6);
+  }
+
+  return Math.max(40, Math.min(MAX_SPEED_KMH, minAllowableKmh));
 }
 
 export function getSensorForPosition(positionM: number): string {
   let closestLabel = 'Cảm biến đầu tàu';
   let minDist = Infinity;
+  const pos = wrapTrackM(positionM);
   for (const sensor of SENSOR_NODES) {
-    const d = Math.abs(sensor.positionM - positionM);
+    const rawDiff = Math.abs(sensor.positionM - pos);
+    const d = Math.min(rawDiff, MODEL_LENGTH_M - rawDiff);
     if (d <= sensor.rangeM && d < minDist) {
       minDist = d;
       closestLabel = sensor.label;
@@ -111,7 +205,7 @@ export function getOtherTrack(track: TrackId): TrackId {
 }
 
 /**
- * Xác định tuyến ray dự kiến mà tàu sẽ đi qua tại tọa độ targetM.
+ * Xác định tuyến ray dự kiến mà tàu sẽ đi qua tại tọa độ targetM trên vòng lặp 3000 m.
  */
 export function getProjectedTrackAt(
   trainTrack: TrackId,
@@ -120,13 +214,19 @@ export function getProjectedTrackAt(
   targetM: number
 ): TrackId {
   if (!crossoverClosed) return trainTrack;
-  if (trainPositionM >= CROSSOVER_END_M) return trainTrack;
-  if (targetM < CROSSOVER_START_M) return trainTrack;
+  const pos = wrapTrackM(trainPositionM);
+  const tgt = wrapTrackM(targetM);
+  if (pos >= CROSSOVER_END_M) {
+    // Nếu tgt nằm phía sau đoạn ghi qua ranh giới 3000->0 m và nhỏ hơn CROSSOVER_END_M, đã vào ghi ở vòng mới
+    if (tgt < pos && tgt >= CROSSOVER_START_M) return getOtherTrack(trainTrack);
+    return trainTrack;
+  }
+  if (tgt < CROSSOVER_START_M) return trainTrack;
   return getOtherTrack(trainTrack);
 }
 
 /**
- * Thông số chuyển ray mượt tại khu vực ghi chuyển ray (350 - 430 m).
+ * Thông số chuyển ray mượt tại khu vực ghi chuyển ray (330 - 450 m).
  */
 export function getCrossoverGeometry(
   trainTrack: TrackId,
@@ -187,8 +287,8 @@ export function isObstacleOnProjectedRoute(
   if (
     state.crossoverClosed &&
     state.trainPositionM < CROSSOVER_END_M &&
-    obsM >= CROSSOVER_START_M - 10 &&
-    obsM <= CROSSOVER_END_M + 10
+    obsM >= CROSSOVER_START_M - 15 &&
+    obsM <= CROSSOVER_END_M + 15
   ) {
     return true;
   }
@@ -202,22 +302,26 @@ export function isObstacleOnProjectedRoute(
   return obs.track === expectedTrack;
 }
 
-export function getSpeedLimitsForDistanceM(trackDistM: number): {
+export function getSpeedLimitsForDistanceM(
+  trackDistM: number,
+  serviceDecelMs2 = SERVICE_DECEL_MS2,
+  emergencyDecelMs2 = EMERGENCY_DECEL_MS2
+): {
   serviceSpeedKmh: number;
   emergencySpeedKmh: number;
 } {
   const safeKinematicDist = Math.max(0, trackToKinematicMeters(trackDistM));
   const vs =
-    -SERVICE_DECEL_MS2 * DRIVER_REACTION_SEC +
+    -serviceDecelMs2 * DRIVER_REACTION_SEC +
     Math.sqrt(
-      Math.pow(SERVICE_DECEL_MS2 * DRIVER_REACTION_SEC, 2) +
-        2 * SERVICE_DECEL_MS2 * safeKinematicDist
+      Math.pow(serviceDecelMs2 * DRIVER_REACTION_SEC, 2) +
+        2 * serviceDecelMs2 * safeKinematicDist
     );
   const ve =
-    -EMERGENCY_DECEL_MS2 * ATP_REACTION_SEC +
+    -emergencyDecelMs2 * ATP_REACTION_SEC +
     Math.sqrt(
-      Math.pow(EMERGENCY_DECEL_MS2 * ATP_REACTION_SEC, 2) +
-        2 * EMERGENCY_DECEL_MS2 * safeKinematicDist
+      Math.pow(emergencyDecelMs2 * ATP_REACTION_SEC, 2) +
+        2 * emergencyDecelMs2 * safeKinematicDist
     );
 
   return {
@@ -231,7 +335,18 @@ export function evaluateSignalling(state: SimulationState): SignallingEvaluation
   const useEmergencyLimit =
     state.brakeMode === 'emergency' ||
     (state.autoAtp && state.autoAtpBrakeMode === 'emergency');
-  const braking = computeBrakingMetrics(state.currentSpeedKmh);
+
+  const currSample = getTrackSampleAt(state.trainPositionM);
+  const enLookaheadKmh = getEn13803LookaheadCeilingKmh(
+    state.trainPositionM,
+    state.loopMode
+  );
+  const en13803 = evaluateEn13803At(
+    state.trainPositionM,
+    state.currentSpeedKmh,
+    enLookaheadKmh
+  );
+  const braking = computeBrakingMetrics(state.currentSpeedKmh, currSample.gradePermille);
   const activeBlockIndex = getBlockIndexForM(state.trainPositionM);
 
   const obstacleBlockIndices = Array.from(
@@ -247,29 +362,30 @@ export function evaluateSignalling(state: SimulationState): SignallingEvaluation
     new Set(activeRouteObstacles.map((obs) => getBlockIndexForM(obs.positionM)))
   );
 
-  // Vật cản gần nhất nằm trên tuyến chạy phía trước đầu tàu
-  const blockingAhead = activeRouteObstacles
-    .filter((obs) => obs.positionM >= state.trainPositionM - 20)
-    .sort((a, b) => a.positionM - b.positionM);
+  // Vật cản gần nhất nằm trên tuyến chạy phía trước đầu tàu (hỗ trợ quấn vòng 3000 -> 0 m)
+  const blockingWithDist = activeRouteObstacles
+    .map((obs) => ({
+      obs,
+      dist: getForwardDistanceM(state.trainPositionM, obs.positionM, state.loopMode),
+    }))
+    .filter((item): item is { obs: ObstacleItem; dist: number } => item.dist !== null)
+    .sort((a, b) => a.dist - b.dist);
 
-  const nearestObstacle = blockingAhead[0] ?? null;
+  const nearestEntry = blockingWithDist[0] ?? null;
+  const nearestObstacle = nearestEntry?.obs ?? null;
   const onActiveRoute = nearestObstacle !== null;
 
-  let distanceToObstacleM: number | null = null;
-  let timeToImpactSec: number | null = null;
-
-  if (nearestObstacle) {
-    distanceToObstacleM = Math.max(0, nearestObstacle.positionM - state.trainPositionM);
-    if (braking.speedMs > 0.5) {
-      timeToImpactSec = distanceToObstacleM / braking.speedMs;
-    }
-  }
+  const distanceToObstacleM = nearestEntry ? nearestEntry.dist : null;
+  const timeToImpactSec =
+    distanceToObstacleM !== null && braking.speedMs > 0.5
+      ? distanceToObstacleM / braking.speedMs
+      : null;
 
   const refMaxSpeedKmh = Math.max(state.currentSpeedKmh, state.targetSpeedKmh);
   const refBraking =
     (state.dangerActive && state.brakeMode === 'emergency') ||
     (state.riskActive && state.brakeMode === 'service')
-      ? computeBrakingMetrics(refMaxSpeedKmh)
+      ? computeBrakingMetrics(refMaxSpeedKmh, currSample.gradePermille)
       : null;
 
   const effectiveDangerThresholdM =
@@ -283,13 +399,17 @@ export function evaluateSignalling(state: SimulationState): SignallingEvaluation
       : braking.warningHorizonM;
 
   let aspect: SignalAspect = 'safe';
-  let atpCeilingKmh = MAX_SPEED_KMH;
+  let obstacleCeilingKmh = MAX_SPEED_KMH;
 
   if (state.collisionOccurred) {
     aspect = 'danger';
-    atpCeilingKmh = 0;
+    obstacleCeilingKmh = 0;
   } else if (nearestObstacle && distanceToObstacleM !== null) {
-    const limits = getSpeedLimitsForDistanceM(distanceToObstacleM);
+    const limits = getSpeedLimitsForDistanceM(
+      distanceToObstacleM,
+      braking.effectiveServiceDecelMs2,
+      braking.effectiveEmergencyDecelMs2
+    );
     const curveLimit = Math.round(
       useEmergencyLimit ? limits.emergencySpeedKmh : limits.serviceSpeedKmh
     );
@@ -298,39 +418,40 @@ export function evaluateSignalling(state: SimulationState): SignallingEvaluation
       distanceToObstacleM <= effectiveDangerThresholdM
     ) {
       aspect = 'danger';
-      atpCeilingKmh = 0;
+      obstacleCeilingKmh = 0;
     } else if (
       (state.riskActive && state.brakeMode === 'service') ||
       distanceToObstacleM <= effectiveWarningHorizonM
     ) {
       aspect = 'risk';
-      atpCeilingKmh = curveLimit;
+      obstacleCeilingKmh = curveLimit;
     } else {
-      atpCeilingKmh = curveLimit;
+      obstacleCeilingKmh = curveLimit;
     }
   }
 
-  // Luật đèn tín hiệu lân cận cho S1..S5:
-  // 1) Cột đèn S(k) ở đoạn Đ(m) hiện ĐỎ nếu có vật cản trên tuyến chạy nằm trong đoạn lân cận [m-1 .. m+1]
+  const atpCeilingKmh = Math.round(Math.min(obstacleCeilingKmh, enLookaheadKmh));
+
+  // Luật đèn tín hiệu vòng lặp cho S1..S5 tại Đ3, Đ7, Đ11, Đ15, Đ19:
   const blockSignals: SignalAspect[] = SIGNAL_MASTS.map((mast) => {
     const hasNeighborObstacle = activeRouteObstacles.some((obs) => {
       const obsBlockIdx = getBlockIndexForM(obs.positionM);
-      return Math.abs(obsBlockIdx - mast.blockIndex) <= 1;
+      const rawDiff = Math.abs(obsBlockIdx - mast.blockIndex);
+      const circularDiff = Math.min(rawDiff, BLOCK_COUNT - rawDiff);
+      return circularDiff <= 1;
     });
     return hasNeighborObstacle ? 'danger' : 'safe';
   });
 
-  // 2) Cột đèn liền trước cột đèn Đỏ mặc định phải chuyển VÀNG (nếu chưa Đỏ)
-  for (let i = 0; i < blockSignals.length - 1; i++) {
-    if (blockSignals[i + 1] === 'danger' && blockSignals[i] !== 'danger') {
+  for (let i = 0; i < blockSignals.length; i++) {
+    const nextIdx = (i + 1) % blockSignals.length;
+    if (blockSignals[nextIdx] === 'danger' && blockSignals[i] !== 'danger') {
       blockSignals[i] = 'risk';
     }
   }
 
   const triggeredSensors = Array.from(
-    new Set(
-      obstacles.map((obs) => getSensorForPosition(obs.positionM))
-    )
+    new Set(obstacles.map((obs) => getSensorForPosition(obs.positionM)))
   );
 
   const sensorZone =
@@ -347,6 +468,7 @@ export function evaluateSignalling(state: SimulationState): SignallingEvaluation
     sensorZone,
     triggeredSensors,
     braking,
+    en13803,
     activeBlockIndex,
     obstacleBlockIndices,
     activeRouteObstacleBlockIndices,
@@ -356,7 +478,7 @@ export function evaluateSignalling(state: SimulationState): SignallingEvaluation
 }
 
 /**
- * Cập nhật chuyển động tàu theo bước thời gian dtSec.
+ * Cập nhật chuyển động tàu theo bước thời gian dtSec, tích hợp giảm tốc vào đường cong & dốc đồi núi EN 13803:2017.
  */
 export function stepSimulation(prev: SimulationState, dtSec: number): SimulationState {
   if (!prev.running) return prev;
@@ -366,67 +488,85 @@ export function stepSimulation(prev: SimulationState, dtSec: number): Simulation
   let effectiveBrakeMode = prev.brakeMode;
   if (prev.autoAtp && prev.currentSpeedKmh > 0) {
     if (evaluation.aspect === 'danger') {
-      // Quá tín hiệu vàng sang Đèn Đỏ -> bắt buộc hãm khẩn cấp
       effectiveBrakeMode = 'emergency';
     } else if (
       evaluation.aspect === 'risk' &&
       prev.autoAtpBrakeMode === 'service' &&
       prev.brakeMode === 'none'
     ) {
-      // Nhận tín hiệu Đèn Vàng -> bắt đầu hãm thường
       effectiveBrakeMode = 'service';
     }
   }
 
+  const gradePermille = evaluation.en13803.gradePermille;
+  const slopeGravityMs2 = GRAVITY_MS2 * (gradePermille / 1000);
+  const enCurveCeilingMs = evaluation.en13803.en13803LookaheadCeilingKmh / 3.6;
+
   let speedMs = prev.currentSpeedKmh / 3.6;
-  const targetMs = prev.targetSpeedKmh / 3.6;
+  const desiredTargetMs = prev.targetSpeedKmh / 3.6;
+  const effectiveCruiseTargetMs = Math.min(desiredTargetMs, enCurveCeilingMs);
   let decel = 0;
+  let decelSource: DecelSource = 'none';
 
   const simTimeScale = 18;
+  const dtScaled = dtSec * simTimeScale;
 
   if (prev.collisionOccurred) {
     speedMs = 0;
+    decelSource = 'none';
   } else if (effectiveBrakeMode === 'emergency') {
-    decel = EMERGENCY_DECEL_MS2;
-    speedMs = Math.max(0, speedMs - decel * dtSec * simTimeScale);
+    decel = getSlopeCompensatedDecelMs2(EMERGENCY_DECEL_MS2, gradePermille);
+    decelSource = 'emergency';
+    speedMs = Math.max(0, speedMs - decel * dtScaled);
   } else if (effectiveBrakeMode === 'service') {
-    decel = SERVICE_DECEL_MS2;
-    speedMs = Math.max(0, speedMs - decel * dtSec * simTimeScale);
-  } else {
-    if (speedMs < targetMs) {
-      speedMs = Math.min(targetMs, speedMs + TRACTION_ACCEL_MS2 * dtSec * simTimeScale);
-    } else if (speedMs > targetMs) {
-      decel = SERVICE_DECEL_MS2 * 0.7;
-      speedMs = Math.max(targetMs, speedMs - decel * dtSec * simTimeScale);
-    }
+    decel = getSlopeCompensatedDecelMs2(SERVICE_DECEL_MS2, gradePermille);
+    decelSource = 'service';
+    speedMs = Math.max(0, speedMs - decel * dtScaled);
+  } else if (speedMs > effectiveCruiseTargetMs + 0.05) {
+    // Giảm tốc tự động theo tiêu chuẩn EN 13803:2017 (độ cong / thiếu siêu cao / độ dốc đồi núi) hoặc hạ tốc độ đặt
+    const isEnCurveLimiting = enCurveCeilingMs < desiredTargetMs - 0.1;
+    const baseDecel = isEnCurveLimiting
+      ? EN13803_COMFORT_DECEL_MS2
+      : SERVICE_DECEL_MS2 * 0.7;
+    decel = getSlopeCompensatedDecelMs2(baseDecel, gradePermille);
+    decelSource = isEnCurveLimiting ? 'en13803_curve' : 'target_trim';
+    speedMs = Math.max(effectiveCruiseTargetMs, speedMs - decel * dtScaled);
+  } else if (speedMs < effectiveCruiseTargetMs) {
+    // Tăng tốc có xét lực cản trọng lực khi leo dốc đồi núi (+g·i/1000)
+    const netAccel = Math.max(0.45, TRACTION_ACCEL_MS2 - slopeGravityMs2);
+    speedMs = Math.min(effectiveCruiseTargetMs, speedMs + netAccel * dtScaled);
   }
 
   const nextSpeedKmh = speedMs * 3.6;
-  const deltaKinematicMeters = speedMs * dtSec * simTimeScale;
+  const deltaKinematicMeters = speedMs * dtScaled;
   const deltaTrackM = kinematicToTrackMeters(deltaKinematicMeters);
   let nextPosM = prev.trainPositionM + deltaTrackM;
   let nextTrack: TrackId = prev.trainTrack;
   let collisionOccurred = prev.collisionOccurred;
   let nextRunning: boolean = prev.running;
 
-  // Kiểm tra va chạm với tất cả vật cản trên tuyến tàu đang chạy
+  // Kiểm tra va chạm vật cản trên tuyến chạy (xét cả đoạn quấn vòng qua 3000 -> 0 m)
   const obstacles = Array.isArray(prev.obstacles) ? prev.obstacles : [];
   const hitCandidates = obstacles
-    .filter(
-      (obs) =>
-        isObstacleOnProjectedRoute(prev, obs) &&
-        prev.trainPositionM <= obs.positionM &&
-        nextPosM >= obs.positionM - 5
-    )
-    .sort((a, b) => a.positionM - b.positionM);
+    .filter((obs) => {
+      if (!isObstacleOnProjectedRoute(prev, obs)) return false;
+      const forward = getForwardDistanceM(prev.trainPositionM, obs.positionM, prev.loopMode);
+      return forward !== null && forward <= deltaTrackM + 5;
+    })
+    .map((obs) => ({
+      obs,
+      forward: getForwardDistanceM(prev.trainPositionM, obs.positionM, prev.loopMode) ?? 0,
+    }))
+    .sort((a, b) => a.forward - b.forward);
 
   if (hitCandidates.length > 0) {
-    nextPosM = Math.max(prev.trainPositionM, hitCandidates[0].positionM - 5);
+    const first = hitCandidates[0];
+    nextPosM = wrapTrackM(Math.max(0, first.obs.positionM - 5));
     collisionOccurred = true;
     nextRunning = false;
   }
 
-  // Khi đầu tàu đi qua hết ghi chuyển ray (430 m), tàu chính thức sang ray mới
+  // Khi đầu tàu đi qua hết ghi chuyển ray (450 m), tàu chính thức sang ray mới
   if (
     prev.crossoverClosed &&
     !collisionOccurred &&
@@ -436,30 +576,27 @@ export function stepSimulation(prev: SimulationState, dtSec: number): Simulation
     nextTrack = getOtherTrack(prev.trainTrack);
   }
 
-  // Lặp lại chu trình trên đoạn ray 800 m (về lại Đ1) hoặc kết thúc lượt chạy
+  // Hoàn tất 1 vòng lặp 3000 m: chuyển tiếp mượt qua mốc 0 m ở tốc độ hiện tại nếu đang bật Chạy tuần hoàn
   let wrappedLoop = false;
-  let completed800MJourney = false;
-  if (nextPosM >= MODEL_LENGTH_M) {
+  let completedJourney = false;
+  if (!collisionOccurred && nextPosM >= MODEL_LENGTH_M) {
     if (prev.loopMode) {
-      nextPosM = 0;
+      nextPosM = nextPosM % MODEL_LENGTH_M;
       collisionOccurred = false;
-      effectiveBrakeMode = 'none';
-      decel = 0;
       wrappedLoop = true;
-      completed800MJourney = true;
+      completedJourney = true;
     } else {
       nextPosM = MODEL_LENGTH_M;
       nextRunning = false;
-      completed800MJourney = true;
+      completedJourney = true;
     }
   }
 
-  // Khi quay vòng chạy tuần hoàn, bắt đầu lại từ 0 km/h để tăng tốc dần như lúc xuất phát
-  const finalSpeedKmh = collisionOccurred || wrappedLoop ? 0 : nextSpeedKmh;
+  const finalSpeedKmh = collisionOccurred ? 0 : nextSpeedKmh;
 
-  // Nếu hãm tàu dừng hẳn về 0 km/h thì dừng tàu nhưng vẫn giữ nguyên quỹ đạo xanh
+  // Nếu hãm tàu dừng hẳn về 0 km/h thì dừng mô phỏng nhưng giữ nguyên đường quỹ đạo xanh
   if (
-    !completed800MJourney &&
+    !completedJourney &&
     effectiveBrakeMode !== 'none' &&
     prev.currentSpeedKmh > 0.1 &&
     finalSpeedKmh <= 0.05
@@ -467,10 +604,15 @@ export function stepSimulation(prev: SimulationState, dtSec: number): Simulation
     nextRunning = false;
   }
 
-  // Cập nhật quỹ đạo bám theo chấm "Vị trí tàu hiện tại"; chỉ xóa khi tàu chạy hết 800 m hoặc người dùng đặt lại
+  // Cập nhật đường quỹ đạo xanh; chỉ xóa khi kết thúc vòng lặp 3000 m hoặc người dùng đặt lại
   let nextTrail: TrajectoryPoint[];
-  if (completed800MJourney || wrappedLoop) {
-    nextTrail = [];
+  if (completedJourney || wrappedLoop) {
+    nextTrail = [
+      {
+        x: Number(nextPosM.toFixed(2)),
+        y: Number(finalSpeedKmh.toFixed(1)),
+      },
+    ];
   } else {
     const prevTrail = Array.isArray(prev.trailPoints) ? prev.trailPoints : [];
     const startPt: TrajectoryPoint = {
@@ -484,7 +626,7 @@ export function stepSimulation(prev: SimulationState, dtSec: number): Simulation
 
     if (prevTrail.length === 0) {
       nextTrail =
-        currPt.x > startPt.x + 0.1 || Math.abs(currPt.y - startPt.y) > 0.2
+        currPt.x > startPt.x + 0.2 || Math.abs(currPt.y - startPt.y) > 0.2
           ? [startPt, currPt]
           : [startPt];
     } else {
@@ -493,8 +635,8 @@ export function stepSimulation(prev: SimulationState, dtSec: number): Simulation
         !nextRunning &&
         (Math.abs(currPt.x - last.x) > 0.1 || Math.abs(currPt.y - last.y) > 0.05);
       if (
-        Math.abs(currPt.x - last.x) >= 3.5 ||
-        Math.abs(currPt.y - last.y) >= 2.5 ||
+        Math.abs(currPt.x - last.x) >= 8 ||
+        Math.abs(currPt.y - last.y) >= 2.2 ||
         haltedAtStop
       ) {
         nextTrail = [...prevTrail, currPt];
@@ -505,9 +647,9 @@ export function stepSimulation(prev: SimulationState, dtSec: number): Simulation
   }
 
   const nextDangerActive =
-    !wrappedLoop && !completed800MJourney && (collisionOccurred || evaluation.aspect === 'danger');
+    !completedJourney && (collisionOccurred || evaluation.aspect === 'danger');
   const nextRiskActive =
-    !wrappedLoop && !completed800MJourney && !collisionOccurred && evaluation.aspect === 'risk';
+    !completedJourney && !collisionOccurred && evaluation.aspect === 'risk';
 
   return {
     ...prev,
@@ -516,6 +658,7 @@ export function stepSimulation(prev: SimulationState, dtSec: number): Simulation
     trainTrack: nextTrack,
     trainPositionM: nextPosM,
     brakeMode: effectiveBrakeMode,
+    decelSource,
     decelerationMs2: decel,
     elapsedSec: prev.elapsedSec + dtSec,
     collisionOccurred,
@@ -545,6 +688,7 @@ export function createIdleInitialState(
     trainTrack: 1,
     trainPositionM: 0,
     brakeMode: 'none',
+    decelSource: 'none',
     decelerationMs2: 0,
     obstacles: [],
     crossoverClosed: false,
@@ -575,7 +719,7 @@ export function createScenarioState(
           {
             id: 'obs-1',
             track: 1,
-            positionM: 420,
+            positionM: 680,
             type: 'tree',
           },
         ],
@@ -601,7 +745,7 @@ export function createScenarioState(
           {
             id: 'obs-1',
             track: 'both',
-            positionM: 480,
+            positionM: 960,
             type: 'rock',
           },
         ],
@@ -613,49 +757,112 @@ export interface CorridorCurvePoint {
   m: number;
   serviceSpeedKmh: number;
   emergencySpeedKmh: number;
+  en13803LimitKmh: number;
 }
 
 /**
- * Tính đường cong giám sát hãm theo tọa độ 0..800 m gắn liền với vật cản gần nhất trên tuyến chạy.
+ * Tính đường cong giám sát hãm có xét ảnh hưởng độ dốc dọc tuyến & giới hạn EN 13803:2017 trên vòng lặp 0..3000 m.
  */
 export function getCorridorBrakingProfile(
   hasBlockingAhead: boolean,
   nearestBlockingM: number
 ): CorridorCurvePoint[] {
+  const stepM = 10;
   const sampleMs: number[] = [];
-  for (let m = 0; m <= MODEL_LENGTH_M; m += 2.5) {
+  for (let m = 0; m <= MODEL_LENGTH_M; m += stepM) {
     sampleMs.push(m);
   }
 
+  const clampedObs = hasBlockingAhead
+    ? Math.max(0, Math.min(MODEL_LENGTH_M, nearestBlockingM))
+    : MODEL_LENGTH_M;
+
   if (hasBlockingAhead) {
-    const clampedObs = Math.max(0, Math.min(MODEL_LENGTH_M, nearestBlockingM));
-    sampleMs.push(Math.max(0, Number((clampedObs - 0.1).toFixed(2))));
-    sampleMs.push(clampedObs);
-    sampleMs.push(Math.min(MODEL_LENGTH_M, Number((clampedObs + 0.1).toFixed(2))));
+    const candidates = [
+      Math.max(0, Number((clampedObs - 0.5).toFixed(2))),
+      clampedObs,
+      Math.min(MODEL_LENGTH_M, Number((clampedObs + 0.5).toFixed(2))),
+    ];
+    for (const c of candidates) {
+      if (!sampleMs.includes(c)) sampleMs.push(c);
+    }
   }
   sampleMs.sort((a, b) => a - b);
 
-  return sampleMs.map((m) => {
-    if (!hasBlockingAhead) {
-      return {
-        m,
-        serviceSpeedKmh: 0,
-        emergencySpeedKmh: 0,
-      };
-    }
+  // Tích phân ngược đường cong hãm từ vị trí vật cản về phía trước có xét độ dốc EN 13803 tại từng điểm
+  const serviceMap = new Map<number, number>();
+  const emergencyMap = new Map<number, number>();
 
-    if (m >= nearestBlockingM) {
+  if (hasBlockingAhead) {
+    const stopIdx = sampleMs.indexOf(clampedObs);
+    let vsMs = 0;
+    let veMs = 0;
+    for (let i = stopIdx; i >= 0; i--) {
+      const m = sampleMs[i];
+      if (i < stopIdx) {
+        const nextM = sampleMs[i + 1];
+        const dsTrack = Math.max(0, nextM - m);
+        const dsKin = trackToKinematicMeters(dsTrack);
+        const midSample = getTrackSampleAt(0.5 * (m + nextM));
+        const aService = getSlopeCompensatedDecelMs2(
+          SERVICE_DECEL_MS2,
+          midSample.gradePermille
+        );
+        const aEmergency = getSlopeCompensatedDecelMs2(
+          EMERGENCY_DECEL_MS2,
+          midSample.gradePermille
+        );
+
+        const vsStop = Math.sqrt(Math.max(0, vsMs * vsMs + 2 * aService * dsKin));
+        const veStop = Math.sqrt(Math.max(0, veMs * veMs + 2 * aEmergency * dsKin));
+        vsMs = vsStop;
+        veMs = veStop;
+      }
+
+      const distToObs = Math.max(0, clampedObs - m);
+      const localSample = getTrackSampleAt(m);
+      const localServiceEff = getSlopeCompensatedDecelMs2(
+        SERVICE_DECEL_MS2,
+        localSample.gradePermille
+      );
+      const localEmergencyEff = getSlopeCompensatedDecelMs2(
+        EMERGENCY_DECEL_MS2,
+        localSample.gradePermille
+      );
+
+      // Tính chiết khấu phản xạ tài xế / ATP lên tốc độ tối đa cho phép
+      const reactServiceKmh = getSpeedLimitsForDistanceM(
+        distToObs,
+        localServiceEff,
+        localEmergencyEff
+      ).serviceSpeedKmh;
+      const reactEmergencyKmh = getSpeedLimitsForDistanceM(
+        distToObs,
+        localServiceEff,
+        localEmergencyEff
+      ).emergencySpeedKmh;
+
+      serviceMap.set(m, Math.min(MAX_SPEED_KMH, vsMs * 3.6, reactServiceKmh));
+      emergencyMap.set(m, Math.min(MAX_SPEED_KMH, veMs * 3.6, reactEmergencyKmh));
+    }
+  }
+
+  return sampleMs.map((m) => {
+    const enSample = getTrackSampleAt(m);
+    const enLimit = enSample.en13803MaxSpeedKmh;
+    if (!hasBlockingAhead || m >= clampedObs) {
       return {
         m,
         serviceSpeedKmh: 0,
         emergencySpeedKmh: 0,
+        en13803LimitKmh: enLimit,
       };
     }
-    const limits = getSpeedLimitsForDistanceM(nearestBlockingM - m);
     return {
       m,
-      serviceSpeedKmh: limits.serviceSpeedKmh,
-      emergencySpeedKmh: limits.emergencySpeedKmh,
+      serviceSpeedKmh: serviceMap.get(m) ?? 0,
+      emergencySpeedKmh: emergencyMap.get(m) ?? 0,
+      en13803LimitKmh: enLimit,
     };
   });
 }

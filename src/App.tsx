@@ -80,7 +80,9 @@ import {
   createScenarioState,
   CROSSOVER_END_M,
   evaluateSignalling,
+  getForwardDistanceM,
   getOtherTrack,
+  MODEL_LENGTH_M,
   stepSimulation,
 } from './engine/physics';
 import { VI_TEXT } from './i18n/translations';
@@ -88,6 +90,7 @@ import { getAntdTheme } from './theme/antdTheme';
 import type {
   AutoAtpBrakeMode,
   BrakeMode,
+  DecelSource,
   EventLogEntry,
   ObstacleItem,
   ObstacleTrack,
@@ -192,6 +195,7 @@ const DashboardContent: React.FC<DashboardContentProps> = ({ isDark, onThemeChan
   const prevCollisionRef = useRef<boolean>(sim.collisionOccurred);
   const prevTrackRef = useRef<TrackId>(sim.trainTrack);
   const prevBrakeModeRef = useRef<BrakeMode>(sim.brakeMode);
+  const prevDecelSourceRef = useRef<DecelSource>(sim.decelSource);
   const skipNextBrakeLogRef = useRef<boolean>(false);
   const latestSimRef = useRef<SimulationState>(sim);
   latestSimRef.current = sim;
@@ -223,6 +227,7 @@ const DashboardContent: React.FC<DashboardContentProps> = ({ isDark, onThemeChan
     audioEnabled: sim.audioEnabled,
     autoAtp: sim.autoAtp,
     autoAtpBrakeMode: sim.autoAtpBrakeMode,
+    en13803: evaluation.en13803,
   });
   latestAspectInfoRef.current = {
     aspect: evaluation.aspect,
@@ -231,6 +236,7 @@ const DashboardContent: React.FC<DashboardContentProps> = ({ isDark, onThemeChan
     audioEnabled: sim.audioEnabled,
     autoAtp: sim.autoAtp,
     autoAtpBrakeMode: sim.autoAtpBrakeMode,
+    en13803: evaluation.en13803,
   };
 
   useEffect(() => {
@@ -323,6 +329,24 @@ const DashboardContent: React.FC<DashboardContentProps> = ({ isDark, onThemeChan
     }
   }, [sim.brakeMode, appendLog]);
 
+  useEffect(() => {
+    if (prevDecelSourceRef.current !== sim.decelSource) {
+      prevDecelSourceRef.current = sim.decelSource;
+      if (sim.decelSource === 'en13803_curve') {
+        const { aspect, speedKmh, en13803 } = latestAspectInfoRef.current;
+        appendLog(
+          makeLogEntry(
+            aspect,
+            'EN13803',
+            `Giảm tốc đường cong EN 13803:2017 (giới hạn ${Math.round(en13803.en13803LookaheadCeilingKmh)} km/h, dốc ${en13803.gradePermille >= 0 ? '+' : ''}${en13803.gradePermille.toFixed(1)}‰)`,
+            speedKmh,
+            null
+          )
+        );
+      }
+    }
+  }, [sim.decelSource, appendLog]);
+
   const handleDeselectScenario = useCallback(() => {
     const current = latestSimRef.current;
     const idle = createIdleInitialState(current.audioEnabled, {
@@ -333,6 +357,7 @@ const DashboardContent: React.FC<DashboardContentProps> = ({ isDark, onThemeChan
     prevAspectRef.current = nextEval.aspect;
     prevTrackRef.current = idle.trainTrack;
     prevBrakeModeRef.current = idle.brakeMode;
+    prevDecelSourceRef.current = idle.decelSource;
     skipNextBrakeLogRef.current = false;
     setActiveScenario(null);
     setSelectedObstacleId(null);
@@ -356,6 +381,7 @@ const DashboardContent: React.FC<DashboardContentProps> = ({ isDark, onThemeChan
       prevAspectRef.current = nextEval.aspect;
       prevTrackRef.current = nextState.trainTrack;
       prevBrakeModeRef.current = nextState.brakeMode;
+      prevDecelSourceRef.current = nextState.decelSource;
       skipNextBrakeLogRef.current = false;
 
       setSelectedObstacleId(nextState.obstacles[0]?.id ?? null);
@@ -387,7 +413,8 @@ const DashboardContent: React.FC<DashboardContentProps> = ({ isDark, onThemeChan
 
   const handleToggleRun = useCallback(() => {
     setSim((prev) => {
-      const stoppedAtEndOrCollision = prev.collisionOccurred || prev.trainPositionM >= 790;
+      const stoppedAtEndOrCollision =
+      prev.collisionOccurred || (!prev.loopMode && prev.trainPositionM >= MODEL_LENGTH_M - 15);
       const stoppedByBrake = prev.brakeMode !== 'none' && prev.currentSpeedKmh <= 0.1;
       const currentEval = evaluateSignalling(prev);
       if (
@@ -579,7 +606,7 @@ const DashboardContent: React.FC<DashboardContentProps> = ({ isDark, onThemeChan
         'THEM-VC',
         `Thêm vật cản tại ${positionM.toFixed(1)} m (${formatTrackName(track)})`,
         sim.currentSpeedKmh,
-        Math.max(0, positionM - sim.trainPositionM)
+        getForwardDistanceM(sim.trainPositionM, positionM, sim.loopMode)
       )
     );
   };
