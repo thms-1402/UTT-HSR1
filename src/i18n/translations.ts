@@ -103,7 +103,7 @@ export const VI_TEXT = {
     autoAtpModalTitle: 'Cài đặt Tự động hãm',
     autoAtpModalSubtitle: 'Khi nhận tín hiệu đèn Vàng/Cam tàu bắt đầu hãm thường; nếu đi quá vào đèn Đỏ tàu bắt buộc hãm khẩn cấp.',
     autoAtpEnableSwitch: 'Kích hoạt Tự động hãm',
-    autoAtpServiceDesc: 'Tự động hãm thường ngay khi gặp đèn Vàng/Cam; nếu vượt sang đèn Đỏ sẽ ép hãm khẩn cấp.',
+    autoAtpServiceDesc: 'Tự động chọn thời điểm hãm thường ngẫu nhiên trong vùng đèn Vàng/Cam; nếu quá ngưỡng dừng thường sang đèn Đỏ sẽ ép hãm khẩn cấp.',
     autoAtpEmergencyDesc: 'Bỏ qua hãm ở đèn Vàng/Cam để kích hoạt hãm khẩn cấp lực tối đa khi chạm vùng đèn Đỏ.',
     autoAtpSelectedText: 'Đang chọn',
     autoAtpConfirm: 'Xong',

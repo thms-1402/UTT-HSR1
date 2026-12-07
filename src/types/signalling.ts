@@ -77,12 +77,14 @@ export interface SimulationState {
   collisionOccurred: boolean;
   riskActive: boolean;
   dangerActive: boolean;
+  autoServiceDelayProgress: number | null;
   trailPoints: TrajectoryPoint[];
 }
 
 export interface BrakingMetrics {
   speedMs: number;
   serviceBrakeDistM: number;
+  serviceActiveDangerM: number;
   emergencyBrakeDistM: number;
   warningHorizonM: number;
   dangerThresholdM: number;

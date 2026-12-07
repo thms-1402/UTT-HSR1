@@ -435,6 +435,7 @@ const DashboardContent: React.FC<DashboardContentProps> = ({ isDark, onThemeChan
           collisionOccurred: false,
           riskActive: false,
           dangerActive: false,
+          autoServiceDelayProgress: null,
           trailPoints: [],
         };
       }
@@ -446,6 +447,7 @@ const DashboardContent: React.FC<DashboardContentProps> = ({ isDark, onThemeChan
           collisionOccurred: false,
           riskActive: false,
           dangerActive: false,
+          autoServiceDelayProgress: null,
         };
       }
       return { ...prev, running: !prev.running };
@@ -499,6 +501,7 @@ const DashboardContent: React.FC<DashboardContentProps> = ({ isDark, onThemeChan
         collisionOccurred: false,
         riskActive: false,
         dangerActive: false,
+        autoServiceDelayProgress: null,
         trailPoints:
           m < prev.trainPositionM - 5 || m <= 1
             ? []
@@ -515,6 +518,7 @@ const DashboardContent: React.FC<DashboardContentProps> = ({ isDark, onThemeChan
       collisionOccurred: false,
       riskActive: false,
       dangerActive: false,
+      autoServiceDelayProgress: null,
     }));
   }, []);
 
@@ -545,6 +549,7 @@ const DashboardContent: React.FC<DashboardContentProps> = ({ isDark, onThemeChan
         ...prev,
         autoAtp,
         autoAtpBrakeMode,
+        autoServiceDelayProgress: null,
         brakeMode: resolveNextBrakeModeOnAtpChange(prev, autoAtp, autoAtpBrakeMode),
       }));
       appendLog(
@@ -578,6 +583,7 @@ const DashboardContent: React.FC<DashboardContentProps> = ({ isDark, onThemeChan
       running: mode !== 'none' ? true : prev.running,
       riskActive: mode === 'none' ? false : prev.riskActive,
       dangerActive: mode === 'none' ? false : prev.dangerActive,
+      autoServiceDelayProgress: null,
     }));
     appendLog(
       makeLogEntry(
@@ -610,6 +616,7 @@ const DashboardContent: React.FC<DashboardContentProps> = ({ isDark, onThemeChan
       collisionOccurred: false,
       riskActive: false,
       dangerActive: false,
+      autoServiceDelayProgress: null,
       obstacles: [...prev.obstacles, newObs],
     }));
     appendLog(

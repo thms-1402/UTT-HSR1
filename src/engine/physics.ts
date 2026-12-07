@@ -51,6 +51,9 @@ export const EMERGENCY_DECEL_MS2 = 1.48;
 export const TRACTION_ACCEL_MS2 = 1.6;
 export const DRIVER_REACTION_SEC = 1.2;
 export const ATP_REACTION_SEC = 0.55;
+export const SAFE_STOP_BUFFER_M = 6; // Khoảng dừng an toàn tối thiểu trước ngưỡng va chạm vật cản (m)
+export const MIN_DANGER_THRESHOLD_M = 40; // Ngưỡng đèn đỏ tối thiểu sát vật cản khi chưa hãm (m)
+export const MIN_YELLOW_LEAD_M = 120; // Khoảng cảnh báo vàng tối thiểu trước ngưỡng quá dừng thường (m)
 
 // 5 cảm biến và 5 cột đèn tín hiệu dọc theo vòng lặp 3000 m (cách đều 600 m tại Đ3, Đ7, Đ11, Đ15, Đ19)
 export const SENSOR_NODES = [
@@ -124,33 +127,45 @@ export function computeBrakingMetrics(
   const effService = getSlopeCompensatedDecelMs2(SERVICE_DECEL_MS2, gradePermille);
   const effEmergency = getSlopeCompensatedDecelMs2(EMERGENCY_DECEL_MS2, gradePermille);
 
+  const rawPureServiceStopDistM =
+    speedMs > 0.1 ? (speedMs * speedMs) / (2 * effService) : 0;
   const rawServiceBrakeDistM =
     speedMs > 0.1
-      ? speedMs * DRIVER_REACTION_SEC + (speedMs * speedMs) / (2 * effService)
+      ? speedMs * DRIVER_REACTION_SEC + rawPureServiceStopDistM
       : 0;
   const rawEmergencyBrakeDistM =
     speedMs > 0.1
       ? speedMs * ATP_REACTION_SEC + (speedMs * speedMs) / (2 * effEmergency)
       : 0;
 
-  const minSafeServiceStopDistM = (speedMs * speedMs) / (2 * effService) + 190;
-  const rawWarningHorizonM =
+  // Đèn đỏ chỉ bắt đầu khi quá ngưỡng có thể dừng bằng phanh thường an toàn không chạm vật cản
+  const serviceActiveDangerM =
     speedMs > 0.5
-      ? Math.max(260, rawServiceBrakeDistM, minSafeServiceStopDistM)
-      : 260;
+      ? kinematicToTrackMeters(rawPureServiceStopDistM) + SAFE_STOP_BUFFER_M
+      : SAFE_STOP_BUFFER_M;
 
-  const minSafeEmergencyStopDistM = (speedMs * speedMs) / (2 * effEmergency) + 175;
   const rawDangerThresholdM =
     speedMs > 0.5
-      ? Math.max(150, rawEmergencyBrakeDistM, minSafeEmergencyStopDistM)
-      : 150;
+      ? Math.max(
+          MIN_DANGER_THRESHOLD_M,
+          kinematicToTrackMeters(rawServiceBrakeDistM) + SAFE_STOP_BUFFER_M
+        )
+      : MIN_DANGER_THRESHOLD_M;
+
+  // Tín hiệu Vàng/Cam bắt đầu sớm hơn ngưỡng Đỏ để người lái / tự động hãm có thể phanh thường sớm
+  const yellowLeadTrackM = Math.max(
+    MIN_YELLOW_LEAD_M,
+    kinematicToTrackMeters(speedMs * 24)
+  );
+  const warningHorizonM = rawDangerThresholdM + yellowLeadTrackM;
 
   return {
     speedMs,
     serviceBrakeDistM: kinematicToTrackMeters(rawServiceBrakeDistM),
+    serviceActiveDangerM,
     emergencyBrakeDistM: kinematicToTrackMeters(rawEmergencyBrakeDistM),
-    warningHorizonM: kinematicToTrackMeters(rawWarningHorizonM),
-    dangerThresholdM: kinematicToTrackMeters(rawDangerThresholdM),
+    warningHorizonM,
+    dangerThresholdM: rawDangerThresholdM,
     effectiveServiceDecelMs2: effService,
     effectiveEmergencyDecelMs2: effEmergency,
   };
@@ -449,6 +464,11 @@ export function evaluateSignalling(state: SimulationState): SignallingEvaluation
       ? distanceToObstacleM / braking.speedMs
       : null;
 
+  const activeDangerBaseM =
+    state.brakeMode === 'service'
+      ? braking.serviceActiveDangerM
+      : braking.dangerThresholdM;
+
   const refMaxSpeedKmh = Math.max(state.currentSpeedKmh, state.targetSpeedKmh);
   const refBraking =
     (state.dangerActive && state.brakeMode === 'emergency') ||
@@ -458,8 +478,8 @@ export function evaluateSignalling(state: SimulationState): SignallingEvaluation
 
   const effectiveDangerThresholdM =
     state.dangerActive && state.brakeMode === 'emergency' && refBraking
-      ? Math.max(braking.dangerThresholdM, refBraking.dangerThresholdM)
-      : braking.dangerThresholdM;
+      ? Math.max(activeDangerBaseM, refBraking.dangerThresholdM)
+      : activeDangerBaseM;
 
   const effectiveWarningHorizonM =
     state.riskActive && state.brakeMode === 'service' && refBraking
@@ -566,16 +586,36 @@ function stepSimulationSubstep(prev: SimulationState, dtSec: number): Simulation
 
   const evaluation = evaluateSignalling(prev);
 
+  let nextAutoDelay = prev.autoServiceDelayProgress ?? null;
+  if (evaluation.aspect === 'safe' || prev.brakeMode !== 'none') {
+    nextAutoDelay = null;
+  }
+
   let effectiveBrakeMode = prev.brakeMode;
   if (prev.autoAtp && prev.currentSpeedKmh > 0) {
     if (evaluation.aspect === 'danger') {
       effectiveBrakeMode = 'emergency';
+      nextAutoDelay = null;
     } else if (
       evaluation.aspect === 'risk' &&
       prev.autoAtpBrakeMode === 'service' &&
       prev.brakeMode === 'none'
     ) {
-      effectiveBrakeMode = 'service';
+      if (nextAutoDelay === null) {
+        // Chọn ngẫu nhiên thời điểm bấm phanh thường trong đoạn Vàng (8% -> 88% trước ngưỡng Đỏ) cho chân thực
+        nextAutoDelay = 0.08 + Math.random() * 0.8;
+      }
+      const dist = evaluation.distanceToObstacleM;
+      const span = Math.max(
+        10,
+        evaluation.braking.warningHorizonM - evaluation.braking.dangerThresholdM
+      );
+      const progressInYellow =
+        dist !== null ? (evaluation.braking.warningHorizonM - dist) / span : 1;
+      if (progressInYellow >= nextAutoDelay) {
+        effectiveBrakeMode = 'service';
+        nextAutoDelay = null;
+      }
     }
   }
 
@@ -758,6 +798,7 @@ function stepSimulationSubstep(prev: SimulationState, dtSec: number): Simulation
     collisionOccurred,
     riskActive: nextRiskActive,
     dangerActive: nextDangerActive,
+    autoServiceDelayProgress: nextAutoDelay,
     trailPoints: nextTrail,
   };
 }
@@ -807,6 +848,7 @@ export function createIdleInitialState(
     collisionOccurred: false,
     riskActive: false,
     dangerActive: false,
+    autoServiceDelayProgress: null,
     trailPoints: [],
   };
 }
