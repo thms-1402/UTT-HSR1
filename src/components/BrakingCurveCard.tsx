@@ -24,6 +24,7 @@ import type { ApexOptions } from 'apexcharts';
 import {
   computeBrakingMetrics,
   getCorridorBrakingProfile,
+  getEn13803LookaheadCeilingKmh,
   getTrackSampleForMode,
   isObstacleOnProjectedRoute,
   MAX_SPEED_KMH,
@@ -658,7 +659,15 @@ export const BrakingCurveCard: React.FC<BrakingCurveCardProps> = ({
     syncHatchPattern(chartWrapRef.current, hatchBgRgba, hatchStripeRgba);
   }, [hatchBgRgba, hatchStripeRgba, hasBlockingAhead, nearestM]);
 
-  const zoneRefSpeedKmh = sim.targetSpeedKmh;
+  const approachLimitKmh =
+    hasBlockingAhead && nearestBlocking
+      ? getEn13803LookaheadCeilingKmh(
+          Math.max(0, nearestBlocking.positionM - 150),
+          sim.loopMode,
+          sim.trackMode
+        )
+      : MAX_SPEED_KMH;
+  const zoneRefSpeedKmh = Math.min(sim.targetSpeedKmh, approachLimitKmh);
   const obstacleGradePermille = nearestBlocking
     ? getTrackSampleForMode(nearestBlocking.positionM, sim.trackMode).gradePermille
     : 0;

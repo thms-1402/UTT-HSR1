@@ -150,9 +150,6 @@ function resolveNextBrakeModeOnAtpChange(
       ? 'emergency'
       : state.brakeMode;
   }
-  if (aspect === 'risk' && autoAtpBrakeMode === 'service') {
-    return state.currentSpeedKmh > 0 ? 'service' : state.brakeMode;
-  }
   if (
     aspect === 'risk' &&
     autoAtpBrakeMode === 'emergency' &&

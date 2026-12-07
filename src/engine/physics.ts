@@ -943,12 +943,17 @@ export function getCorridorBrakingProfile(
   }
   sampleMs.sort((a, b) => a - b);
 
-  // Tích phân ngược đường cong hãm từ vị trí vật cản về phía trước có xét độ dốc EN 13803 tại từng điểm
+  const stopTargetM = hasBlockingAhead
+    ? Math.max(0, clampedObs - SAFE_STOP_BUFFER_M)
+    : clampedObs;
+
+  // Tích phân ngược đường cong hãm từ điểm dừng an toàn trước vật cản (clampedObs - SAFE_STOP_BUFFER_M)
   const serviceMap = new Map<number, number>();
   const emergencyMap = new Map<number, number>();
 
   if (hasBlockingAhead) {
-    const stopIdx = sampleMs.indexOf(clampedObs);
+    let stopIdx = sampleMs.findIndex((val) => val >= stopTargetM);
+    if (stopIdx === -1) stopIdx = sampleMs.length - 1;
     let vsMs = 0;
     let veMs = 0;
     for (let i = stopIdx; i >= 0; i--) {
@@ -973,7 +978,7 @@ export function getCorridorBrakingProfile(
         veMs = veStop;
       }
 
-      const distToObs = Math.max(0, clampedObs - m);
+      const distToStop = Math.max(0, stopTargetM - m);
       const localSample = getTrackSampleForMode(m, trackMode);
       const localServiceEff = getSlopeCompensatedDecelMs2(
         SERVICE_DECEL_MS2,
@@ -986,12 +991,12 @@ export function getCorridorBrakingProfile(
 
       // Tính chiết khấu phản xạ tài xế / ATP lên tốc độ tối đa cho phép
       const reactServiceKmh = getSpeedLimitsForDistanceM(
-        distToObs,
+        distToStop,
         localServiceEff,
         localEmergencyEff
       ).serviceSpeedKmh;
       const reactEmergencyKmh = getSpeedLimitsForDistanceM(
-        distToObs,
+        distToStop,
         localServiceEff,
         localEmergencyEff
       ).emergencySpeedKmh;
@@ -1004,7 +1009,7 @@ export function getCorridorBrakingProfile(
   return sampleMs.map((m) => {
     const enSample = getTrackSampleForMode(m, trackMode);
     const enLimit = enSample.en13803MaxSpeedKmh;
-    if (!hasBlockingAhead || m >= clampedObs) {
+    if (!hasBlockingAhead || m >= stopTargetM) {
       return {
         m,
         serviceSpeedKmh: 0,
