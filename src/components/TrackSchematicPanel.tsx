@@ -3,7 +3,6 @@ import {
   AimOutlined,
   BranchesOutlined,
   ClearOutlined,
-  InfoCircleOutlined,
   SettingOutlined,
   UnorderedListOutlined,
 } from '@ant-design/icons';
@@ -2283,17 +2282,8 @@ export const TrackSchematicPanel: React.FC<TrackSchematicPanelProps> = ({
         </Row>
       )}
 
-      <Flex justify="space-between" align="center" wrap="wrap" gap={10} style={{ marginTop: 10 }}>
-        <Typography.Text type="secondary" style={{ fontSize: 12.5 }}>
-          <InfoCircleOutlined style={{ color: token.colorPrimary, marginRight: 6 }} />
-          {t.controls.clickTrackHint}
-        </Typography.Text>
-
+      <Flex justify="flex-end" align="center" wrap="wrap" gap={10} style={{ marginTop: 10 }}>
         <Space size={[14, 6]} wrap>
-          <Tag style={{ margin: 0 }}>
-            {sim.trainTrack === 1 ? t.controls.track1Name : t.controls.track2Name}
-          </Tag>
-
           <Typography.Text type="secondary" style={{ fontSize: 12.5 }}>
             {t.metrics.trainPosM}:{' '}
             <Typography.Text strong className="hsr-tabular">
