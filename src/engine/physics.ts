@@ -1,4 +1,5 @@
 import type {
+  AlignmentGeometrySnapshot,
   AutoAtpBrakeMode,
   BrakingMetrics,
   DecelSource,
@@ -8,13 +9,17 @@ import type {
   SignallingEvaluation,
   SimulationState,
   TrackId,
+  TrackMode,
   TrajectoryPoint,
 } from '../types/signalling';
+import type { TrackCenterlineSample } from './alignment';
 import {
   BLOCK_COUNT,
   BLOCK_LENGTH_M,
   CROSSOVER_END_M,
   CROSSOVER_START_M,
+  EN13803_CANT_DEF_LIMIT_GT_300_MM,
+  EN13803_CANT_DEF_LIMIT_LE_300_MM,
   EN13803_COMFORT_DECEL_MS2,
   evaluateEn13803At,
   getTrackSampleAt,
@@ -151,13 +156,48 @@ export function computeBrakingMetrics(
   };
 }
 
+export function getTrackSampleForMode(
+  positionM: number,
+  trackMode: TrackMode
+): TrackCenterlineSample {
+  if (trackMode === 'curve') {
+    return getTrackSampleAt(positionM);
+  }
+  const s = Math.max(0, Math.min(MODEL_LENGTH_M, positionM));
+  return {
+    s,
+    x: s,
+    y: 0,
+    nx: 0,
+    ny: -1,
+    headingRad: 0,
+    kappa: 0,
+    radiusM: null,
+    appliedCantMm: 0,
+    cantGradientMmPerM: 0,
+    transitionLengthM: 0,
+    elevationM: 0,
+    gradePermille: 0,
+    verticalRadiusM: null,
+    en13803MaxSpeedKmh: MAX_SPEED_KMH,
+    segmentName: 'Đoạn đường thẳng (0 – 3000 m)',
+    zoneLabel: 'Đường thẳng · Bằng phẳng',
+    isCurve: false,
+    isTransition: false,
+  };
+}
+
 /**
- * Tính giới hạn tốc độ EN 13803:2017 nhìn trước trên tuyến vòng lặp (tích hợp giảm tốc êm dịu & ảnh hưởng độ dốc).
+ * Tính giới hạn tốc độ EN 13803:2017 nhìn trước trên tuyến (tích hợp giảm tốc êm dịu & ảnh hưởng độ dốc).
  */
 export function getEn13803LookaheadCeilingKmh(
   positionM: number,
-  loopMode: boolean
+  loopMode: boolean,
+  trackMode: TrackMode = 'curve'
 ): number {
+  if (trackMode === 'straight') {
+    return MAX_SPEED_KMH;
+  }
   const pos = wrapTrackM(positionM);
   const currSample = getTrackSampleAt(pos);
   let minAllowableKmh = currSample.isCurve
@@ -211,14 +251,16 @@ export function getProjectedTrackAt(
   trainTrack: TrackId,
   trainPositionM: number,
   crossoverClosed: boolean,
-  targetM: number
+  targetM: number,
+  trackMode: TrackMode = 'curve'
 ): TrackId {
   if (!crossoverClosed) return trainTrack;
   const pos = wrapTrackM(trainPositionM);
   const tgt = wrapTrackM(targetM);
   if (pos >= CROSSOVER_END_M) {
-    // Nếu tgt nằm phía sau đoạn ghi qua ranh giới 3000->0 m và nhỏ hơn CROSSOVER_END_M, đã vào ghi ở vòng mới
-    if (tgt < pos && tgt >= CROSSOVER_START_M) return getOtherTrack(trainTrack);
+    if (trackMode === 'curve' && tgt < pos && tgt >= CROSSOVER_START_M) {
+      return getOtherTrack(trainTrack);
+    }
     return trainTrack;
   }
   if (tgt < CROSSOVER_START_M) return trainTrack;
@@ -278,7 +320,9 @@ export function getCrossoverGeometry(
 }
 
 export function isObstacleOnProjectedRoute(
-  state: Pick<SimulationState, 'trainTrack' | 'trainPositionM' | 'crossoverClosed'>,
+  state: Pick<SimulationState, 'trainTrack' | 'trainPositionM' | 'crossoverClosed'> & {
+    trackMode?: TrackMode;
+  },
   obs: ObstacleItem
 ): boolean {
   if (obs.track === 'both') return true;
@@ -297,7 +341,8 @@ export function isObstacleOnProjectedRoute(
     state.trainTrack,
     state.trainPositionM,
     state.crossoverClosed,
-    obsM
+    obsM,
+    state.trackMode ?? 'curve'
   );
   return obs.track === expectedTrack;
 }
@@ -336,16 +381,39 @@ export function evaluateSignalling(state: SimulationState): SignallingEvaluation
     state.brakeMode === 'emergency' ||
     (state.autoAtp && state.autoAtpBrakeMode === 'emergency');
 
-  const currSample = getTrackSampleAt(state.trainPositionM);
+  const isClosedLoop = state.trackMode === 'curve' && state.loopMode;
+  const currSample = getTrackSampleForMode(state.trainPositionM, state.trackMode);
   const enLookaheadKmh = getEn13803LookaheadCeilingKmh(
     state.trainPositionM,
-    state.loopMode
+    state.loopMode,
+    state.trackMode
   );
-  const en13803 = evaluateEn13803At(
-    state.trainPositionM,
-    state.currentSpeedKmh,
-    enLookaheadKmh
-  );
+  const en13803: AlignmentGeometrySnapshot =
+    state.trackMode === 'curve'
+      ? evaluateEn13803At(state.trainPositionM, state.currentSpeedKmh, enLookaheadKmh)
+      : {
+          segmentName: currSample.segmentName,
+          zoneLabel: currSample.zoneLabel,
+          isCurve: false,
+          isTransition: false,
+          radiusM: null,
+          appliedCantMm: 0,
+          cantDeficiencyMm: 0,
+          cantDeficiencyLimitMm:
+            state.currentSpeedKmh > 300
+              ? EN13803_CANT_DEF_LIMIT_GT_300_MM
+              : EN13803_CANT_DEF_LIMIT_LE_300_MM,
+          lateralAccelMs2: 0,
+          cantRateMmPerS: 0,
+          cantDefRateMmPerS: 0,
+          cantGradientMmPerM: 0,
+          elevationM: 0,
+          gradePermille: 0,
+          verticalRadiusM: null,
+          en13803SegmentCeilingKmh: MAX_SPEED_KMH,
+          en13803LookaheadCeilingKmh: MAX_SPEED_KMH,
+          slopeGravityMs2: 0,
+        };
   const braking = computeBrakingMetrics(state.currentSpeedKmh, currSample.gradePermille);
   const activeBlockIndex = getBlockIndexForM(state.trainPositionM);
 
@@ -362,11 +430,11 @@ export function evaluateSignalling(state: SimulationState): SignallingEvaluation
     new Set(activeRouteObstacles.map((obs) => getBlockIndexForM(obs.positionM)))
   );
 
-  // Vật cản gần nhất nằm trên tuyến chạy phía trước đầu tàu (hỗ trợ quấn vòng 3000 -> 0 m)
+  // Vật cản gần nhất nằm trên tuyến chạy phía trước đầu tàu (hỗ trợ quấn vòng 3000 -> 0 m ở chế độ Đường cong)
   const blockingWithDist = activeRouteObstacles
     .map((obs) => ({
       obs,
-      dist: getForwardDistanceM(state.trainPositionM, obs.positionM, state.loopMode),
+      dist: getForwardDistanceM(state.trainPositionM, obs.positionM, isClosedLoop),
     }))
     .filter((item): item is { obs: ObstacleItem; dist: number } => item.dist !== null)
     .sort((a, b) => a.dist - b.dist);
@@ -432,21 +500,32 @@ export function evaluateSignalling(state: SimulationState): SignallingEvaluation
 
   const atpCeilingKmh = Math.round(Math.min(obstacleCeilingKmh, enLookaheadKmh));
 
-  // Luật đèn tín hiệu vòng lặp cho S1..S5 tại Đ3, Đ7, Đ11, Đ15, Đ19:
+  // Luật đèn tín hiệu cho S1..S5 tại Đ3, Đ7, Đ11, Đ15, Đ19:
   const blockSignals: SignalAspect[] = SIGNAL_MASTS.map((mast) => {
     const hasNeighborObstacle = activeRouteObstacles.some((obs) => {
       const obsBlockIdx = getBlockIndexForM(obs.positionM);
       const rawDiff = Math.abs(obsBlockIdx - mast.blockIndex);
-      const circularDiff = Math.min(rawDiff, BLOCK_COUNT - rawDiff);
-      return circularDiff <= 1;
+      const diff =
+        state.trackMode === 'curve'
+          ? Math.min(rawDiff, BLOCK_COUNT - rawDiff)
+          : rawDiff;
+      return diff <= 1;
     });
     return hasNeighborObstacle ? 'danger' : 'safe';
   });
 
-  for (let i = 0; i < blockSignals.length; i++) {
-    const nextIdx = (i + 1) % blockSignals.length;
-    if (blockSignals[nextIdx] === 'danger' && blockSignals[i] !== 'danger') {
-      blockSignals[i] = 'risk';
+  if (state.trackMode === 'curve') {
+    for (let i = 0; i < blockSignals.length; i++) {
+      const nextIdx = (i + 1) % blockSignals.length;
+      if (blockSignals[nextIdx] === 'danger' && blockSignals[i] !== 'danger') {
+        blockSignals[i] = 'risk';
+      }
+    }
+  } else {
+    for (let i = 0; i < blockSignals.length - 1; i++) {
+      if (blockSignals[i + 1] === 'danger' && blockSignals[i] !== 'danger') {
+        blockSignals[i] = 'risk';
+      }
     }
   }
 
@@ -545,17 +624,19 @@ export function stepSimulation(prev: SimulationState, dtSec: number): Simulation
   let collisionOccurred = prev.collisionOccurred;
   let nextRunning: boolean = prev.running;
 
-  // Kiểm tra va chạm vật cản trên tuyến chạy (xét cả đoạn quấn vòng qua 3000 -> 0 m)
+  const isClosedLoop = prev.trackMode === 'curve' && prev.loopMode;
+
+  // Kiểm tra va chạm vật cản trên tuyến chạy (hỗ trợ vòng qua 3000 -> 0 m ở chế độ Đường cong)
   const obstacles = Array.isArray(prev.obstacles) ? prev.obstacles : [];
   const hitCandidates = obstacles
     .filter((obs) => {
       if (!isObstacleOnProjectedRoute(prev, obs)) return false;
-      const forward = getForwardDistanceM(prev.trainPositionM, obs.positionM, prev.loopMode);
+      const forward = getForwardDistanceM(prev.trainPositionM, obs.positionM, isClosedLoop);
       return forward !== null && forward <= deltaTrackM + 5;
     })
     .map((obs) => ({
       obs,
-      forward: getForwardDistanceM(prev.trainPositionM, obs.positionM, prev.loopMode) ?? 0,
+      forward: getForwardDistanceM(prev.trainPositionM, obs.positionM, isClosedLoop) ?? 0,
     }))
     .sort((a, b) => a.forward - b.forward);
 
@@ -576,12 +657,21 @@ export function stepSimulation(prev: SimulationState, dtSec: number): Simulation
     nextTrack = getOtherTrack(prev.trainTrack);
   }
 
-  // Hoàn tất 1 vòng lặp 3000 m: chuyển tiếp mượt qua mốc 0 m ở tốc độ hiện tại nếu đang bật Chạy tuần hoàn
+  // Hoàn tất hành trình 3000 m: Đường cong khép vòng chạy tiếp liên tục; Đường thẳng lặp lại từ 0 m / 0 km/h
   let wrappedLoop = false;
+  let wrappedResetSpeed = false;
   let completedJourney = false;
   if (!collisionOccurred && nextPosM >= MODEL_LENGTH_M) {
     if (prev.loopMode) {
-      nextPosM = nextPosM % MODEL_LENGTH_M;
+      if (prev.trackMode === 'curve') {
+        nextPosM = nextPosM % MODEL_LENGTH_M;
+      } else {
+        nextPosM = 0;
+        effectiveBrakeMode = 'none';
+        decel = 0;
+        decelSource = 'none';
+        wrappedResetSpeed = true;
+      }
       collisionOccurred = false;
       wrappedLoop = true;
       completedJourney = true;
@@ -592,7 +682,7 @@ export function stepSimulation(prev: SimulationState, dtSec: number): Simulation
     }
   }
 
-  const finalSpeedKmh = collisionOccurred ? 0 : nextSpeedKmh;
+  const finalSpeedKmh = collisionOccurred || wrappedResetSpeed ? 0 : nextSpeedKmh;
 
   // Nếu hãm tàu dừng hẳn về 0 km/h thì dừng mô phỏng nhưng giữ nguyên đường quỹ đạo xanh
   if (
@@ -604,15 +694,18 @@ export function stepSimulation(prev: SimulationState, dtSec: number): Simulation
     nextRunning = false;
   }
 
-  // Cập nhật đường quỹ đạo xanh; chỉ xóa khi kết thúc vòng lặp 3000 m hoặc người dùng đặt lại
+  // Cập nhật đường quỹ đạo xanh; chỉ xóa khi kết thúc 3000 m hoặc người dùng đặt lại
   let nextTrail: TrajectoryPoint[];
   if (completedJourney || wrappedLoop) {
-    nextTrail = [
-      {
-        x: Number(nextPosM.toFixed(2)),
-        y: Number(finalSpeedKmh.toFixed(1)),
-      },
-    ];
+    nextTrail =
+      prev.trackMode === 'curve' && wrappedLoop
+        ? [
+            {
+              x: Number(nextPosM.toFixed(2)),
+              y: Number(finalSpeedKmh.toFixed(1)),
+            },
+          ]
+        : [];
   } else {
     const prevTrail = Array.isArray(prev.trailPoints) ? prev.trailPoints : [];
     const startPt: TrajectoryPoint = {
@@ -671,6 +764,7 @@ export function stepSimulation(prev: SimulationState, dtSec: number): Simulation
 export interface AutoAtpConfig {
   autoAtp?: boolean;
   autoAtpBrakeMode?: AutoAtpBrakeMode;
+  trackMode?: TrackMode;
 }
 
 export function createIdleInitialState(
@@ -679,6 +773,7 @@ export function createIdleInitialState(
 ): SimulationState {
   return {
     running: false,
+    trackMode: atpConfig?.trackMode ?? 'curve',
     loopMode: true,
     autoAtp: atpConfig?.autoAtp ?? true,
     autoAtpBrakeMode: atpConfig?.autoAtpBrakeMode ?? 'service',
@@ -765,7 +860,8 @@ export interface CorridorCurvePoint {
  */
 export function getCorridorBrakingProfile(
   hasBlockingAhead: boolean,
-  nearestBlockingM: number
+  nearestBlockingM: number,
+  trackMode: TrackMode = 'curve'
 ): CorridorCurvePoint[] {
   const stepM = 10;
   const sampleMs: number[] = [];
@@ -803,7 +899,7 @@ export function getCorridorBrakingProfile(
         const nextM = sampleMs[i + 1];
         const dsTrack = Math.max(0, nextM - m);
         const dsKin = trackToKinematicMeters(dsTrack);
-        const midSample = getTrackSampleAt(0.5 * (m + nextM));
+        const midSample = getTrackSampleForMode(0.5 * (m + nextM), trackMode);
         const aService = getSlopeCompensatedDecelMs2(
           SERVICE_DECEL_MS2,
           midSample.gradePermille
@@ -820,7 +916,7 @@ export function getCorridorBrakingProfile(
       }
 
       const distToObs = Math.max(0, clampedObs - m);
-      const localSample = getTrackSampleAt(m);
+      const localSample = getTrackSampleForMode(m, trackMode);
       const localServiceEff = getSlopeCompensatedDecelMs2(
         SERVICE_DECEL_MS2,
         localSample.gradePermille
@@ -848,7 +944,7 @@ export function getCorridorBrakingProfile(
   }
 
   return sampleMs.map((m) => {
-    const enSample = getTrackSampleAt(m);
+    const enSample = getTrackSampleForMode(m, trackMode);
     const enLimit = enSample.en13803MaxSpeedKmh;
     if (!hasBlockingAhead || m >= clampedObs) {
       return {

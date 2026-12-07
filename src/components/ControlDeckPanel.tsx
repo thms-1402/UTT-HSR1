@@ -195,7 +195,9 @@ export const ControlDeckPanel: React.FC<ControlDeckPanelProps> = React.memo(({
               <div>
                 <Typography.Text strong>{t.controls.loopMode}</Typography.Text>
                 <Typography.Text type="secondary" style={{ display: 'block', fontSize: 12, marginTop: 2 }}>
-                  {t.controls.loopModeDesc}
+                  {sim.trackMode === 'straight'
+                    ? t.controls.loopModeStraightDesc
+                    : t.controls.loopModeDesc}
                 </Typography.Text>
               </div>
               <Switch checked={sim.loopMode} onChange={onLoopModeChange} />

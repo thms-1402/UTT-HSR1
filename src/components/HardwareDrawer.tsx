@@ -31,8 +31,9 @@ export const HardwareDrawer: React.FC<HardwareDrawerProps> = ({
   const { token } = theme.useToken();
 
   const livePayload = {
-    chieu_dai_vong_lap_m: 3000,
-    tieu_chuan_tuyen: 'EN 13803:2017',
+    che_do_duong: sim.trackMode === 'curve' ? 'DUONG_CONG_EN13803' : 'DUONG_THANG',
+    chieu_dai_tuyen_m: 3000,
+    tieu_chuan_tuyen: sim.trackMode === 'curve' ? 'EN 13803:2017' : 'DUONG_THANG',
     toc_do_kmh: Number(sim.currentSpeedKmh.toFixed(1)),
     vi_tri_tau_m: Number(sim.trainPositionM.toFixed(2)),
     cao_do_m: Number(evaluation.en13803.elevationM.toFixed(2)),

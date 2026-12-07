@@ -10,6 +10,8 @@ export type BrakeMode = 'none' | 'service' | 'emergency';
 
 export type AutoAtpBrakeMode = 'service' | 'emergency';
 
+export type TrackMode = 'straight' | 'curve';
+
 export type DecelSource =
   | 'none'
   | 'en13803_curve'
@@ -57,6 +59,7 @@ export interface AlignmentGeometrySnapshot {
 
 export interface SimulationState {
   running: boolean;
+  trackMode: TrackMode;
   loopMode: boolean;
   autoAtp: boolean;
   autoAtpBrakeMode: AutoAtpBrakeMode;

@@ -24,7 +24,7 @@ import type { ApexOptions } from 'apexcharts';
 import {
   computeBrakingMetrics,
   getCorridorBrakingProfile,
-  getTrackSampleAt,
+  getTrackSampleForMode,
   isObstacleOnProjectedRoute,
   MAX_SPEED_KMH,
   MODEL_LENGTH_M,
@@ -472,8 +472,8 @@ export const BrakingCurveCard: React.FC<BrakingCurveCardProps> = ({
   );
 
   const points = useMemo(
-    () => getCorridorBrakingProfile(hasBlockingAhead, nearestM),
-    [hasBlockingAhead, nearestM]
+    () => getCorridorBrakingProfile(hasBlockingAhead, nearestM, sim.trackMode),
+    [hasBlockingAhead, nearestM, sim.trackMode]
   );
 
   const serviceSeriesData = useMemo<TrajectoryPoint[]>(
@@ -660,7 +660,7 @@ export const BrakingCurveCard: React.FC<BrakingCurveCardProps> = ({
 
   const zoneRefSpeedKmh = sim.targetSpeedKmh;
   const obstacleGradePermille = nearestBlocking
-    ? getTrackSampleAt(nearestBlocking.positionM).gradePermille
+    ? getTrackSampleForMode(nearestBlocking.positionM, sim.trackMode).gradePermille
     : 0;
   const zoneMetrics = useMemo(
     () => computeBrakingMetrics(zoneRefSpeedKmh, obstacleGradePermille),

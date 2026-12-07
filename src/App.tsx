@@ -98,6 +98,7 @@ import type {
   SignalAspect,
   SimulationState,
   TrackId,
+  TrackMode,
 } from './types/signalling';
 import { playSignallingTone } from './utils/audioAlert';
 
@@ -352,6 +353,7 @@ const DashboardContent: React.FC<DashboardContentProps> = ({ isDark, onThemeChan
     const idle = createIdleInitialState(current.audioEnabled, {
       autoAtp: current.autoAtp,
       autoAtpBrakeMode: current.autoAtpBrakeMode,
+      trackMode: current.trackMode,
     });
     const nextEval = evaluateSignalling(idle);
     prevAspectRef.current = nextEval.aspect;
@@ -371,10 +373,11 @@ const DashboardContent: React.FC<DashboardContentProps> = ({ isDark, onThemeChan
         id,
         current.audioEnabled,
         useDefaultAtp
-          ? { autoAtp: true, autoAtpBrakeMode: 'service' }
+          ? { autoAtp: true, autoAtpBrakeMode: 'service', trackMode: current.trackMode }
           : {
               autoAtp: current.autoAtp,
               autoAtpBrakeMode: current.autoAtpBrakeMode,
+              trackMode: current.trackMode,
             }
       );
       const nextEval = evaluateSignalling(nextState);
@@ -512,6 +515,15 @@ const DashboardContent: React.FC<DashboardContentProps> = ({ isDark, onThemeChan
       collisionOccurred: false,
       riskActive: false,
       dangerActive: false,
+    }));
+  }, []);
+
+  const handleTrackModeChange = useCallback((trackMode: TrackMode) => {
+    setSim((prev) => ({
+      ...prev,
+      trackMode,
+      decelSource: trackMode === 'straight' && prev.decelSource === 'en13803_curve' ? 'none' : prev.decelSource,
+      decelerationMs2: trackMode === 'straight' && prev.decelSource === 'en13803_curve' ? 0 : prev.decelerationMs2,
     }));
   }, []);
 
@@ -816,6 +828,7 @@ const DashboardContent: React.FC<DashboardContentProps> = ({ isDark, onThemeChan
             evaluation={evaluation}
             selectedObstacleId={selectedObstacleId}
             onSelectObstacle={setSelectedObstacleId}
+            onTrackModeChange={handleTrackModeChange}
             onTrainTrackChange={handleTrainTrackChange}
             onSpeedChange={handleSpeedChange}
             onTrainPosChange={handleTrainPosChange}
