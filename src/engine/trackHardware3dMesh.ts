@@ -1,4 +1,6 @@
 import {
+  CROSSOVER_END_M,
+  CROSSOVER_START_M,
   getTrackSampleAt,
   MODEL_LENGTH_M,
   SENSOR_NODES,
@@ -363,7 +365,13 @@ export function buildTrackHardware3DPrimitives(params: {
   for (let mi = 0; mi < SIGNAL_MASTS.length; mi++) {
     const mast = SIGNAL_MASTS[mi];
     const aspect: SignalAspect = blockSignals[mi] ?? 'safe';
-    const b = makeBasis(mast.positionM, 0, 0.52);
+    const isOnSwitch =
+      mast.positionM >= CROSSOVER_START_M && mast.positionM <= CROSSOVER_END_M;
+    // The shared alignment is centered between the two tracks. Keep a switch-area
+    // signal just outside the outer rail so it clears the turnout without leaving
+    // the ballast deck.
+    const sideOffsetU = isOnSwitch ? trackCenterOffsetM + 3 : 0;
+    const b = makeBasis(mast.positionM, sideOffsetU, 0.52);
 
     const postGrey = darkMode ? '#94a3b8' : '#717882';
     const postShade = darkMode ? '#64748b' : '#525861';
