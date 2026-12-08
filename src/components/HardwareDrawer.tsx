@@ -31,9 +31,9 @@ export const HardwareDrawer: React.FC<HardwareDrawerProps> = ({
   const { token } = theme.useToken();
 
   const livePayload = {
-    che_do_duong: sim.trackMode === 'curve' ? 'DUONG_CONG_EN13803' : 'DUONG_THANG',
+    che_do_duong: sim.trackMode === 'curve' ? 'DUONG_CONG' : 'DUONG_THANG',
     chieu_dai_tuyen_m: 3000,
-    tieu_chuan_tuyen: sim.trackMode === 'curve' ? 'EN 13803:2017' : 'DUONG_THANG',
+    loai_tuyen: sim.trackMode === 'curve' ? 'VONG_LAP_3000M' : 'DUONG_THANG',
     toc_do_kmh: Number(sim.currentSpeedKmh.toFixed(1)),
     vi_tri_tau_m: Number(sim.trainPositionM.toFixed(2)),
     cao_do_m: Number(evaluation.en13803.elevationM.toFixed(2)),
@@ -45,7 +45,7 @@ export const HardwareDrawer: React.FC<HardwareDrawerProps> = ({
     sieu_cao_mm: Number(evaluation.en13803.appliedCantMm.toFixed(0)),
     thieu_sieu_cao_mm: Number(evaluation.en13803.cantDeficiencyMm.toFixed(1)),
     gia_toc_ngang_ms2: Number(evaluation.en13803.lateralAccelMs2.toFixed(2)),
-    gioi_han_en13803_kmh: Number(evaluation.en13803.en13803LookaheadCeilingKmh.toFixed(1)),
+    gioi_han_tuyen_kmh: Number(evaluation.en13803.en13803LookaheadCeilingKmh.toFixed(1)),
     gia_toc_giam_toc_ms2: Number(sim.decelerationMs2.toFixed(2)),
     so_vat_can: sim.obstacles.length,
     danh_sach_vat_can: sim.obstacles.map((obs) => ({

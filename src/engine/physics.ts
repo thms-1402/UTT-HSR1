@@ -282,6 +282,18 @@ export function getProjectedTrackAt(
   return getOtherTrack(trainTrack);
 }
 
+/** Hàm nội suy hình chữ S tiếp tuyến mượt (0 -> 1) qua vùng ghi chuyển ray. */
+export function crossoverEaseS(u: number): number {
+  const clamped = Math.max(0, Math.min(1, u));
+  return 0.5 - 0.5 * Math.cos(Math.PI * clamped);
+}
+
+/** Đạo hàm của crossoverEaseS theo tham số u thuộc [0, 1]. */
+export function crossoverEaseSDeriv(u: number): number {
+  const clamped = Math.max(0, Math.min(1, u));
+  return 0.5 * Math.PI * Math.sin(Math.PI * clamped);
+}
+
 /**
  * Thông số chuyển ray mượt tại khu vực ghi chuyển ray (330 - 450 m).
  */
@@ -291,6 +303,7 @@ export function getCrossoverGeometry(
   crossoverClosed: boolean
 ): {
   progress: number;
+  linearU: number;
   fromTrack: TrackId;
   toTrack: TrackId;
   inSwitch: boolean;
@@ -298,6 +311,7 @@ export function getCrossoverGeometry(
   if (!crossoverClosed) {
     return {
       progress: 0,
+      linearU: 0,
       fromTrack: trainTrack,
       toTrack: trainTrack,
       inSwitch: false,
@@ -307,6 +321,7 @@ export function getCrossoverGeometry(
   if (trainPositionM >= CROSSOVER_END_M) {
     return {
       progress: 1,
+      linearU: 1,
       fromTrack: getOtherTrack(trainTrack),
       toTrack: trainTrack,
       inSwitch: false,
@@ -317,20 +332,74 @@ export function getCrossoverGeometry(
   if (trainPositionM <= CROSSOVER_START_M) {
     return {
       progress: 0,
+      linearU: 0,
       fromTrack: trainTrack,
       toTrack,
       inSwitch: false,
     };
   }
 
-  const progress =
+  const linearU =
     (trainPositionM - CROSSOVER_START_M) /
     (CROSSOVER_END_M - CROSSOVER_START_M);
   return {
-    progress,
+    progress: crossoverEaseS(linearU),
+    linearU,
     fromTrack: trainTrack,
     toTrack,
     inSwitch: true,
+  };
+}
+
+/**
+ * Trả về vị trí làn (1..2) và độ dốc ngang dTrack/dm tại từng lát cắt sM dọc thân tàu dài 172 m,
+ * giúp từng toa uốn chữ S mượt đúng trên hai thanh ray ghi khi đi qua giao cắt 330-450 m.
+ */
+export function getTrainSampleTrackAtM(
+  sampleM: number,
+  trainPositionM: number,
+  trainTrack: TrackId,
+  crossoverClosed: boolean
+): { trackPos: number; dTrackPerM: number } {
+  if (!crossoverClosed) {
+    return { trackPos: trainTrack, dTrackPerM: 0 };
+  }
+
+  const wrappedSample = wrapTrackM(sampleM);
+  const headPos = wrapTrackM(trainPositionM);
+  const switchSpan = CROSSOVER_END_M - CROSSOVER_START_M;
+
+  // Khi đầu tàu đang trước/trong ghi (< 450 m): từ <=330 là fromTrack=trainTrack, 330..450 bẻ sang other
+  // Khi đầu tàu vừa qua ghi (>= 450 m) nhưng đuôi vẫn còn nằm trước/trong 450 m: trainTrack đã đảo sang toTrack
+  let preSwitchTrack: TrackId = trainTrack;
+  let postSwitchTrack: TrackId = trainTrack;
+  if (headPos < CROSSOVER_END_M) {
+    preSwitchTrack = trainTrack;
+    postSwitchTrack = getOtherTrack(trainTrack);
+  } else {
+    preSwitchTrack = getOtherTrack(trainTrack);
+    postSwitchTrack = trainTrack;
+  }
+
+  // Nếu đầu tàu đã chạy xa hẳn khỏi vùng ghi (> CROSSOVER_END_M + 210 m) thì toàn thân đang trên làn postSwitchTrack
+  const headClearedCompletely = headPos >= CROSSOVER_END_M + 210 || headPos < CROSSOVER_START_M;
+  if (headClearedCompletely) {
+    return { trackPos: trainTrack, dTrackPerM: 0 };
+  }
+
+  if (wrappedSample <= CROSSOVER_START_M) {
+    return { trackPos: preSwitchTrack, dTrackPerM: 0 };
+  }
+  if (wrappedSample >= CROSSOVER_END_M) {
+    return { trackPos: postSwitchTrack, dTrackPerM: 0 };
+  }
+
+  const u = (wrappedSample - CROSSOVER_START_M) / switchSpan;
+  const eased = crossoverEaseS(u);
+  const delta = postSwitchTrack - preSwitchTrack;
+  return {
+    trackPos: preSwitchTrack + delta * eased,
+    dTrackPerM: (delta * crossoverEaseSDeriv(u)) / switchSpan,
   };
 }
 

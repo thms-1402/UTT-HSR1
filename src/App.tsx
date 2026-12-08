@@ -1,8 +1,8 @@
 import React, { Component, Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { App as AntdApp, Button, Col, ConfigProvider, Flex, Layout, Result, Row, theme } from 'antd';
 import viVN from 'antd/locale/vi_VN';
-import logoColourised from '../logo_utt/colourised.png';
-import logoWhite from '../logo_utt/White.png';
+import logoColourised from '../logo_utt/colourised.webp';
+import logoWhite from '../logo_utt/White.webp';
 import { ControlDeckPanel } from './components/ControlDeckPanel';
 import { EventLogPanel } from './components/EventLogPanel';
 import { HardwareDrawer } from './components/HardwareDrawer';
@@ -208,9 +208,11 @@ const DashboardContent: React.FC<DashboardContentProps> = ({ isDark, onThemeChan
     let frameId = 0;
 
     const tick = (now: number) => {
-      const dtSec = Math.min(0.08, Math.max(0.005, (now - lastTime) / 1000));
-      lastTime = now;
-      setSim((prev) => stepSimulation(prev, dtSec));
+      const elapsedMs = now - lastTime;
+      if (elapsedMs >= 1000 / 30) {
+        lastTime = now;
+        setSim((prev) => stepSimulation(prev, Math.min(0.08, elapsedMs / 1000)));
+      }
       frameId = window.requestAnimationFrame(tick);
     };
 
@@ -335,8 +337,8 @@ const DashboardContent: React.FC<DashboardContentProps> = ({ isDark, onThemeChan
         appendLog(
           makeLogEntry(
             aspect,
-            'EN13803',
-            `Giảm tốc đường cong EN 13803:2017 (giới hạn ${Math.round(en13803.en13803LookaheadCeilingKmh)} km/h, dốc ${en13803.gradePermille >= 0 ? '+' : ''}${en13803.gradePermille.toFixed(1)}‰)`,
+            'GIAM-TOC-CUA',
+            `Giảm tốc đường cong (giới hạn ${Math.round(en13803.en13803LookaheadCeilingKmh)} km/h, dốc ${en13803.gradePermille >= 0 ? '+' : ''}${en13803.gradePermille.toFixed(1)}‰)`,
             speedKmh,
             null
           )
@@ -966,7 +968,7 @@ export function App() {
     setShowSplash(false);
   }, []);
 
-  // Preload UTT logos, web fonts, lazy ApexCharts bundle, and enforce brief smooth display floor
+  // Preload the active UTT logo, web fonts, lazy ApexCharts bundle, and enforce brief smooth display floor
   useEffect(() => {
     let cancelled = false;
 
@@ -975,8 +977,7 @@ export function App() {
     });
 
     Promise.all([
-      preloadImageAsset(logoColourised),
-      preloadImageAsset(logoWhite),
+      preloadImageAsset(isDark ? logoWhite : logoColourised),
       preloadImageAsset('./utt-sketch-bg.jpg'),
       waitForFonts(),
     ]).then(() => {

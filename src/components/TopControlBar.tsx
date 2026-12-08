@@ -18,8 +18,8 @@ import {
   Typography,
   theme,
 } from 'antd';
-import logoColourised from '../../logo_utt/colourised.png';
-import logoWhite from '../../logo_utt/White.png';
+import logoColourised from '../../logo_utt/colourised.webp';
+import logoWhite from '../../logo_utt/White.webp';
 import type { TranslationPack } from '../i18n/translations';
 import type { SimulationState } from '../types/signalling';
 
