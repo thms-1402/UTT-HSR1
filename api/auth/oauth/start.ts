@@ -3,15 +3,18 @@ import {
   appendSetCookies,
   assertCookieSecret,
   assertProviderConfig,
+  findConflictingUserByContact,
   generatePkcePair,
   getServerConfig,
   getSupabaseAdmin,
+  normalizePhoneNumber,
   readJsonBody,
   sendJson,
+  type OAuthIntent,
   type OAuthProvider,
   type VercelRequestLike,
 } from '../../_lib/authHelpers.js';
-import { createOAuthPkceFlow } from '../../_lib/sessionStore.js';
+import { createOAuthPkceFlow, readOAuthLinkFlow } from '../../_lib/sessionStore.js';
 
 export default async function handler(
   req: VercelRequestLike,
@@ -26,19 +29,66 @@ export default async function handler(
     const config = getServerConfig();
     assertCookieSecret(config);
 
-    const body = await readJsonBody<{ provider?: string; intent?: string }>(req);
+    const body = await readJsonBody<{
+      provider?: string;
+      intent?: string;
+      phone?: string;
+    }>(req);
     const provider: OAuthProvider = body.provider === 'zalo' ? 'zalo' : 'google';
-    const intent = body.intent === 'signup' ? 'signup' : 'signin';
+    const intent: OAuthIntent =
+      body.intent === 'signup' ? 'signup' : body.intent === 'link' ? 'link' : 'signin';
 
     assertProviderConfig(config, provider);
 
-    const { codeVerifier, codeChallenge, state } = generatePkcePair();
     const supabaseAdmin = getSupabaseAdmin(config);
+    let linkUserId: string | undefined;
+    let linkPhone = '';
+
+    if (intent === 'link') {
+      const pendingLink = await readOAuthLinkFlow(req, supabaseAdmin, config);
+      if (!pendingLink) {
+        sendJson(res, 401, {
+          error: 'Phiên tích hợp tài khoản đã hết hạn. Vui lòng đăng nhập bằng tài khoản vừa tạo.',
+        });
+        return;
+      }
+      if (pendingLink.targetProvider !== provider) {
+        sendJson(res, 400, {
+          error: 'Nhà cung cấp tích hợp không khớp với tài khoản đã đăng ký.',
+        });
+        return;
+      }
+      linkUserId = pendingLink.userId;
+
+      if (provider === 'zalo') {
+        const phoneInfo = normalizePhoneNumber(typeof body.phone === 'string' ? body.phone : '');
+        if (!phoneInfo.valid) {
+          sendJson(res, 400, { error: phoneInfo.error || 'Số điện thoại không hợp lệ.' });
+          return;
+        }
+        const conflict = await findConflictingUserByContact(supabaseAdmin, {
+          excludeUserId: pendingLink.userId,
+          displayPhone: phoneInfo.displayPhone,
+          canonicalDigits: phoneInfo.canonicalDigits,
+        });
+        if (conflict) {
+          sendJson(res, 409, {
+            error: 'Số điện thoại này đã được sử dụng bởi một tài khoản khác. Vui lòng nhập số khác.',
+          });
+          return;
+        }
+        linkPhone = phoneInfo.displayPhone;
+      }
+    }
+
+    const { codeVerifier, codeChallenge, state } = generatePkcePair();
     const pkceCookie = await createOAuthPkceFlow(req, supabaseAdmin, config, {
       provider,
       state,
       codeVerifier,
       intent,
+      userId: linkUserId,
+      phone: linkPhone,
     });
 
     appendSetCookies(res, [pkceCookie]);

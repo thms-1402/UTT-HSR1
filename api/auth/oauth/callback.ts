@@ -1,5 +1,6 @@
 import type { ServerResponse } from 'node:http';
 import {
+  COOKIE_LINK_ID,
   COOKIE_PKCE_ID,
   COOKIE_SIGNUP_ID,
   LEGACY_COOKIES,
@@ -7,10 +8,12 @@ import {
   assertCookieSecret,
   assertProviderConfig,
   clearCookieHeader,
+  findConflictingUserByContact,
   findUserByProviderId,
   getServerConfig,
   getSupabaseAdmin,
-  getSupabasePublic,
+  issueSupabaseSessionForEmail,
+  normalizePhoneNumber,
   readJsonBody,
   sendJson,
   syncPublicUserRow,
@@ -22,6 +25,8 @@ import {
   consumeOAuthPkceFlow,
   createAppSession,
   createOAuthSignupFlow,
+  markOAuthLinkFlowConsumed,
+  readOAuthLinkFlow,
 } from '../../_lib/sessionStore.js';
 
 interface VerifiedOAuthProfile {
@@ -239,7 +244,6 @@ export default async function handler(
 
     if (pkce.intent === 'signin') {
       if (!existingUser || !existingUser.email) {
-        // Enforce requirement: Do not let people log in through OAuth if they do not have an account
         sendJson(res, 404, {
           status: 'no_account',
           provider,
@@ -255,53 +259,189 @@ export default async function handler(
           app_metadata: {
             ...(existingUser.app_metadata || {}),
             [metaField]: profile.providerId,
-            ...(profile.email ? { google_email: profile.email } : {}),
+            ...(profile.email ? { google_email: profile.email.toLowerCase() } : {}),
           },
           user_metadata: {
             ...(existingUser.user_metadata || {}),
             full_name: profile.name,
             avatar_url: profile.avatar,
             [metaField]: profile.providerId,
-            ...(profile.email ? { google_email: profile.email } : {}),
+            ...(profile.email ? { google_email: profile.email.toLowerCase() } : {}),
           },
         }
       );
       await syncPublicUserRow(supabaseAdmin, updatedUser?.user || existingUser);
 
-      const { data: linkData, error: linkErr } = await supabaseAdmin.auth.admin.generateLink({
-        type: 'magiclink',
-        email: existingUser.email,
-      });
-
-      if (linkErr || !linkData?.properties?.hashed_token) {
-        sendJson(res, 500, {
-          error: `Không thể tạo phiên đăng nhập Supabase: ${linkErr?.message || 'Thiếu token xác thực.'}`,
-        });
-        return;
-      }
-
-      const supabasePublic = getSupabasePublic(config);
-      const { data: otpData, error: otpErr } = await supabasePublic.auth.verifyOtp({
-        token_hash: linkData.properties.hashed_token,
-        type: 'email',
-      });
-
-      if (otpErr || !otpData?.session) {
-        sendJson(res, 500, {
-          error: `Không thể kích hoạt phiên Supabase: ${otpErr?.message || 'Lỗi xác thực.'}`,
-        });
-        return;
-      }
+      const sessionTokens = await issueSupabaseSessionForEmail(
+        supabaseAdmin,
+        config,
+        existingUser.email
+      );
 
       const sessionCookie = await createAppSession(req, supabaseAdmin, config, {
-        userId: existingUser.id,
-        accessToken: otpData.session.access_token,
-        refreshToken: otpData.session.refresh_token,
+        userId: sessionTokens.userId,
+        accessToken: sessionTokens.accessToken,
+        refreshToken: sessionTokens.refreshToken,
         oauthProvider: provider,
         oauthAccessToken: profile.accessToken,
       });
 
       appendSetCookies(res, [
+        clearCookieHeader(req, COOKIE_SIGNUP_ID),
+        clearCookieHeader(req, COOKIE_LINK_ID),
+        ...LEGACY_COOKIES.map((name) => clearCookieHeader(req, name)),
+        sessionCookie,
+      ]);
+
+      sendJson(res, 200, {
+        status: 'authenticated',
+        provider,
+        accessToken: sessionTokens.accessToken,
+        email: existingUser.email,
+      });
+      return;
+    }
+
+    if (pkce.intent === 'link') {
+      if (!pkce.userId) {
+        sendJson(res, 400, {
+          status: 'link_conflict',
+          provider,
+          error: 'Thiếu thông tin tài khoản cần tích hợp. Vui lòng thử lại.',
+        });
+        return;
+      }
+
+      if (existingUser && existingUser.id !== pkce.userId) {
+        sendJson(res, 409, {
+          status: 'link_conflict',
+          provider,
+          error: `Tài khoản ${providerLabel} này đã được liên kết với một tài khoản khác.`,
+        });
+        return;
+      }
+
+      const { data: targetData, error: targetErr } = await supabaseAdmin.auth.admin.getUserById(
+        pkce.userId
+      );
+      const targetUser = targetData?.user;
+      if (targetErr || !targetUser?.email) {
+        sendJson(res, 404, {
+          status: 'link_conflict',
+          provider,
+          error: 'Không tìm thấy tài khoản vừa đăng ký để tích hợp.',
+        });
+        return;
+      }
+
+      const prevAppMeta = (targetUser.app_metadata || {}) as Record<string, unknown>;
+      const prevUserMeta = (targetUser.user_metadata || {}) as Record<string, unknown>;
+      const existingProviders = Array.isArray(prevAppMeta.providers)
+        ? (prevAppMeta.providers as string[])
+        : [];
+      const mergedProviders = Array.from(new Set([...existingProviders, provider]));
+
+      const metaField = provider === 'google' ? 'google_id' : 'zalo_id';
+      const nextAppMeta: Record<string, unknown> = {
+        ...prevAppMeta,
+        providers: mergedProviders,
+        [metaField]: profile.providerId,
+      };
+      const nextUserMeta: Record<string, unknown> = {
+        ...prevUserMeta,
+        [metaField]: profile.providerId,
+        full_name: String(prevUserMeta.full_name || '') || profile.name,
+        avatar_url: String(prevUserMeta.avatar_url || '') || profile.avatar,
+      };
+
+      if (provider === 'google') {
+        const googleEmail = (profile.email || '').trim().toLowerCase();
+        if (!googleEmail || !googleEmail.includes('@')) {
+          sendJson(res, 400, {
+            status: 'link_conflict',
+            provider,
+            error: 'Không lấy được địa chỉ Gmail từ tài khoản Google.',
+          });
+          return;
+        }
+        const emailConflict = await findConflictingUserByContact(supabaseAdmin, {
+          excludeUserId: targetUser.id,
+          email: googleEmail,
+        });
+        if (emailConflict) {
+          sendJson(res, 409, {
+            status: 'link_conflict',
+            provider,
+            error: `Gmail ${googleEmail} đã thuộc về một tài khoản khác.`,
+          });
+          return;
+        }
+        nextAppMeta.google_email = googleEmail;
+        nextUserMeta.google_email = googleEmail;
+      } else {
+        const phoneInfo = normalizePhoneNumber(pkce.phone || '');
+        if (!phoneInfo.valid) {
+          sendJson(res, 400, {
+            status: 'link_conflict',
+            provider,
+            error: phoneInfo.error || 'Số điện thoại tích hợp Zalo không hợp lệ.',
+          });
+          return;
+        }
+        const phoneConflict = await findConflictingUserByContact(supabaseAdmin, {
+          excludeUserId: targetUser.id,
+          displayPhone: phoneInfo.displayPhone,
+          canonicalDigits: phoneInfo.canonicalDigits,
+        });
+        if (phoneConflict) {
+          sendJson(res, 409, {
+            status: 'link_conflict',
+            provider,
+            error: `Số điện thoại ${phoneInfo.displayPhone} đã được sử dụng bởi một tài khoản khác.`,
+          });
+          return;
+        }
+        nextAppMeta.phone = phoneInfo.displayPhone;
+        nextAppMeta.phone_canonical = phoneInfo.canonicalDigits;
+        nextUserMeta.phone = phoneInfo.displayPhone;
+      }
+
+      const { data: updatedUserData, error: updateErr } =
+        await supabaseAdmin.auth.admin.updateUserById(targetUser.id, {
+          app_metadata: nextAppMeta,
+          user_metadata: nextUserMeta,
+        });
+
+      if (updateErr) {
+        sendJson(res, 500, {
+          status: 'link_conflict',
+          provider,
+          error: `Không thể lưu thông tin tích hợp ${providerLabel}: ${updateErr.message}`,
+        });
+        return;
+      }
+
+      await syncPublicUserRow(supabaseAdmin, updatedUserData?.user || targetUser);
+
+      const pendingLink = await readOAuthLinkFlow(req, supabaseAdmin, config);
+      await markOAuthLinkFlowConsumed(supabaseAdmin, pendingLink?.fid);
+
+      const sessionTokens = await issueSupabaseSessionForEmail(
+        supabaseAdmin,
+        config,
+        targetUser.email
+      );
+
+      const sessionCookie = await createAppSession(req, supabaseAdmin, config, {
+        userId: sessionTokens.userId,
+        accessToken: sessionTokens.accessToken,
+        refreshToken: sessionTokens.refreshToken,
+        oauthProvider: provider,
+        oauthAccessToken: profile.accessToken,
+      });
+
+      appendSetCookies(res, [
+        clearCookieHeader(req, COOKIE_LINK_ID),
         clearCookieHeader(req, COOKIE_SIGNUP_ID),
         ...LEGACY_COOKIES.map((name) => clearCookieHeader(req, name)),
         sessionCookie,
@@ -310,8 +450,9 @@ export default async function handler(
       sendJson(res, 200, {
         status: 'authenticated',
         provider,
-        accessToken: otpData.session.access_token,
-        email: existingUser.email,
+        linked: true,
+        accessToken: sessionTokens.accessToken,
+        email: targetUser.email,
       });
       return;
     }

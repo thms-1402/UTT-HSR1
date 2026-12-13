@@ -8,6 +8,9 @@ export type UserRole = 'normal' | 'admin';
 export const COOKIE_SESSION_ID = 'hsr_sid';
 export const COOKIE_PKCE_ID = 'hsr_pkce';
 export const COOKIE_SIGNUP_ID = 'hsr_signup';
+export const COOKIE_LINK_ID = 'hsr_link';
+
+export type OAuthIntent = 'signin' | 'signup' | 'link';
 
 // Legacy cookie names cleared during logout for clean migration
 export const LEGACY_COOKIES = [
@@ -360,11 +363,73 @@ export function isMissingSchemaError(
   return (
     code === '42P01' ||
     code === '42501' ||
+    code === '42703' ||
+    code === '23514' ||
+    code === 'PGRST204' ||
     code === 'PGRST205' ||
     msg.includes('does not exist') ||
     msg.includes('schema cache') ||
-    msg.includes('permission denied')
+    msg.includes('permission denied') ||
+    msg.includes('violates check constraint')
   );
+}
+
+/** Checks if another user (excluding excludeUserId) already owns the normalized phone number or email. */
+export async function findConflictingUserByContact(
+  adminClient: SupabaseClient,
+  opts: {
+    excludeUserId: string;
+    displayPhone?: string;
+    canonicalDigits?: string;
+    email?: string;
+  }
+): Promise<User | null> {
+  const normEmail = (opts.email || '').trim().toLowerCase();
+  const displayPhone = (opts.displayPhone || '').trim();
+  const canonicalDigits = (opts.canonicalDigits || '').trim();
+  const syntheticEmail = canonicalDigits ? `p${canonicalDigits}@utt-hsr1.vercel.app` : '';
+
+  let page = 1;
+  const perPage = 1000;
+  while (true) {
+    const { data, error } = await adminClient.auth.admin.listUsers({ page, perPage });
+    if (error) {
+      throw new Error(`Lỗi truy vấn người dùng Supabase: ${error.message}`);
+    }
+    const users = data?.users || [];
+    const match = users.find((u) => {
+      if (u.id === opts.excludeUserId) return false;
+      const appMeta = (u.app_metadata || {}) as Record<string, unknown>;
+      const userMeta = (u.user_metadata || {}) as Record<string, unknown>;
+      if (normEmail) {
+        if (
+          String(u.email || '').toLowerCase() === normEmail ||
+          String(appMeta.google_email || '').toLowerCase() === normEmail ||
+          String(userMeta.google_email || '').toLowerCase() === normEmail ||
+          String(appMeta.username || '').toLowerCase() === normEmail
+        ) {
+          return true;
+        }
+      }
+      if (displayPhone || canonicalDigits) {
+        if (
+          (syntheticEmail && String(u.email || '').toLowerCase() === syntheticEmail) ||
+          (canonicalDigits && String(appMeta.phone_canonical || '') === canonicalDigits) ||
+          (displayPhone &&
+            (String(appMeta.phone || '') === displayPhone ||
+              String(userMeta.phone || '') === displayPhone ||
+              String(appMeta.username || '') === displayPhone ||
+              String(userMeta.username || '') === displayPhone))
+        ) {
+          return true;
+        }
+      }
+      return false;
+    });
+    if (match) return match;
+    if (users.length < perPage) return null;
+    page += 1;
+  }
 }
 
 export function resolveUserRoleFromAuthUser(user: User): UserRole {
@@ -373,7 +438,9 @@ export function resolveUserRoleFromAuthUser(user: User): UserRole {
 
 export function resolveUserProviderFromAuthUser(user: User): OAuthProvider {
   const appMeta = (user.app_metadata || {}) as Record<string, unknown>;
-  if (appMeta.zalo_id) return 'zalo';
+  if (appMeta.registered_provider === 'zalo') return 'zalo';
+  if (appMeta.registered_provider === 'google') return 'google';
+  if (appMeta.zalo_id && !appMeta.google_id) return 'zalo';
   if (appMeta.google_id) return 'google';
   return String(appMeta.provider || '') === 'zalo' ? 'zalo' : 'google';
 }
@@ -435,4 +502,39 @@ export async function syncPublicUserRow(
   } catch {
     return authRole;
   }
+}
+
+export async function issueSupabaseSessionForEmail(
+  adminClient: SupabaseClient,
+  config: ServerAuthConfig,
+  email: string
+): Promise<{ userId: string; accessToken: string; refreshToken: string }> {
+  const { data: linkData, error: linkErr } = await adminClient.auth.admin.generateLink({
+    type: 'magiclink',
+    email,
+  });
+
+  if (linkErr || !linkData?.properties?.hashed_token) {
+    throw new Error(
+      `Không thể tạo phiên đăng nhập Supabase: ${linkErr?.message || 'Thiếu token xác thực.'}`
+    );
+  }
+
+  const supabasePublic = getSupabasePublic(config);
+  const { data: otpData, error: otpErr } = await supabasePublic.auth.verifyOtp({
+    token_hash: linkData.properties.hashed_token,
+    type: 'email',
+  });
+
+  if (otpErr || !otpData?.session || !otpData?.user) {
+    throw new Error(
+      `Không thể kích hoạt phiên Supabase: ${otpErr?.message || 'Lỗi xác thực.'}`
+    );
+  }
+
+  return {
+    userId: otpData.user.id,
+    accessToken: otpData.session.access_token,
+    refreshToken: otpData.session.refresh_token,
+  };
 }

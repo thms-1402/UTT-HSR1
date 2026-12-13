@@ -27,7 +27,7 @@ export interface MountAuthViewOptions {
 
 type OAuthProvider = 'google' | 'zalo';
 type AuthTab = 'signin' | 'signup';
-type SignupStep = 'oauth' | 'create-password';
+type SignupStep = 'oauth' | 'create-password' | 'link-account';
 type NoticeKind = 'info' | 'warning' | 'error' | 'success';
 
 interface NoticeState {
@@ -44,8 +44,19 @@ interface PendingOAuthProfile {
   avatar: string;
 }
 
+interface PendingLinkOffer {
+  registeredProvider: OAuthProvider;
+  targetProvider: OAuthProvider;
+  username: string;
+}
+
 interface CallbackResult {
-  status?: 'authenticated' | 'needs_password' | 'no_account' | 'already_registered';
+  status?:
+    | 'authenticated'
+    | 'needs_password'
+    | 'no_account'
+    | 'already_registered'
+    | 'link_conflict';
   provider?: OAuthProvider;
   accessToken?: string;
   profile?: PendingOAuthProfile;
@@ -144,10 +155,19 @@ export function mountAuthView(options: MountAuthViewOptions): () => void {
   };
 
   const search = new URLSearchParams(window.location.search);
+  const rawStep = search.get('step');
   let activeTab: AuthTab = search.get('tab') === 'signup' ? 'signup' : 'signin';
   let signupStep: SignupStep =
-    search.get('step') === 'create-password' ? 'create-password' : 'oauth';
+    rawStep === 'create-password'
+      ? 'create-password'
+      : rawStep === 'link-account'
+        ? 'link-account'
+        : 'oauth';
   let pendingProfile: PendingOAuthProfile | null = null;
+  let pendingLinkOffer: PendingLinkOffer | null = null;
+  let callbackIsLinkConflict = false;
+  let linkChoice: 'yes' | 'no' | null = null;
+  let linkPhoneVal = '';
   let notice: NoticeState | null = null;
   let loadingAction:
     | 'none'
@@ -155,6 +175,7 @@ export function mountAuthView(options: MountAuthViewOptions): () => void {
     | 'oauth-google'
     | 'oauth-zalo'
     | 'signup-complete'
+    | 'link-skip'
     | 'callback' = mode === 'callback' ? 'callback' : 'none';
 
   // Read initial redirect notice if navigated from callback
@@ -193,10 +214,51 @@ export function mountAuthView(options: MountAuthViewOptions): () => void {
   const updateAuthUrl = (tab: AuthTab, step?: SignupStep) => {
     const params = new URLSearchParams();
     params.set('tab', tab);
-    if (tab === 'signup' && step === 'create-password') {
-      params.set('step', 'create-password');
+    if (tab === 'signup' && (step === 'create-password' || step === 'link-account')) {
+      params.set('step', step);
     }
     window.history.replaceState(null, '', `/auth?${params.toString()}`);
+  };
+
+  const checkPendingLinkOffer = async (silent = false) => {
+    try {
+      const res = await fetch('/api/auth/link-pending', {
+        method: 'GET',
+        credentials: 'same-origin',
+        cache: 'no-store',
+      });
+      const data = (await res.json()) as {
+        pending?: boolean;
+        registeredProvider?: OAuthProvider;
+        targetProvider?: OAuthProvider;
+        username?: string;
+      };
+      if (destroyed) return;
+      if (data.pending && data.registeredProvider && data.targetProvider) {
+        pendingLinkOffer = {
+          registeredProvider: data.registeredProvider === 'zalo' ? 'zalo' : 'google',
+          targetProvider: data.targetProvider === 'zalo' ? 'zalo' : 'google',
+          username: data.username || '',
+        };
+        signupStep = 'link-account';
+      } else {
+        pendingLinkOffer = null;
+        if (signupStep === 'link-account' && !silent) {
+          notice = {
+            kind: 'warning',
+            text: 'Phiên tích hợp tài khoản đã hết hạn. Vui lòng đăng nhập bằng tài khoản bạn vừa tạo.',
+          };
+        }
+        signupStep = 'oauth';
+        updateAuthUrl('signup', 'oauth');
+      }
+      render();
+    } catch {
+      if (!destroyed && !silent) {
+        signupStep = 'oauth';
+        render();
+      }
+    }
   };
 
   const checkPendingSignup = async (silent = false) => {
@@ -238,6 +300,9 @@ export function mountAuthView(options: MountAuthViewOptions): () => void {
     notice = null;
     if (tab === 'signup') {
       await checkPendingSignup(true);
+      if (!pendingProfile) {
+        await checkPendingLinkOffer(true);
+      }
       updateAuthUrl('signup', signupStep);
     } else {
       updateAuthUrl('signin');
@@ -245,7 +310,11 @@ export function mountAuthView(options: MountAuthViewOptions): () => void {
     }
   };
 
-  const startOAuth = async (provider: OAuthProvider, intent: 'signin' | 'signup') => {
+  const startOAuth = async (
+    provider: OAuthProvider,
+    intent: 'signin' | 'signup' | 'link',
+    phone?: string
+  ) => {
     if (loadingAction !== 'none') return;
     loadingAction = provider === 'google' ? 'oauth-google' : 'oauth-zalo';
     notice = null;
@@ -256,7 +325,11 @@ export function mountAuthView(options: MountAuthViewOptions): () => void {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'same-origin',
-        body: JSON.stringify({ provider, intent }),
+        body: JSON.stringify({
+          provider,
+          intent,
+          ...(typeof phone === 'string' && phone.trim() ? { phone: phone.trim() } : {}),
+        }),
       });
       const data = (await res.json()) as { url?: string; error?: string };
       if (!res.ok || !data.url) {
@@ -727,12 +800,31 @@ export function mountAuthView(options: MountAuthViewOptions): () => void {
         });
         const data = (await res.json()) as {
           status?: string;
+          registeredProvider?: OAuthProvider;
+          targetProvider?: OAuthProvider;
           username?: string;
           accessToken?: string;
           error?: string;
         };
         if (!res.ok) {
           throw new Error(data.error || 'Không thể hoàn tất đăng ký tài khoản.');
+        }
+
+        if (data.status === 'needs_link_offer' && data.targetProvider) {
+          loadingAction = 'none';
+          pendingProfile = null;
+          pendingLinkOffer = {
+            registeredProvider: data.registeredProvider === 'zalo' ? 'zalo' : 'google',
+            targetProvider: data.targetProvider === 'zalo' ? 'zalo' : 'google',
+            username: data.username || phoneSignUpVal,
+          };
+          linkChoice = null;
+          linkPhoneVal = '';
+          signupStep = 'link-account';
+          notice = null;
+          updateAuthUrl('signup', 'link-account');
+          render();
+          return;
         }
 
         if (data.accessToken) {
@@ -782,6 +874,171 @@ export function mountAuthView(options: MountAuthViewOptions): () => void {
     panel.appendChild(hint);
   };
 
+  const renderLinkAccountStep = (panel: HTMLElement) => {
+    const isBusy = loadingAction !== 'none';
+    const targetProvider: OAuthProvider =
+      pendingLinkOffer?.targetProvider === 'zalo' ? 'zalo' : 'google';
+    const isLinkingZalo = targetProvider === 'zalo';
+
+    if (!pendingLinkOffer) {
+      const box = el('div', 'hsr-vauth-callback-box');
+      const spinSlot = el('div');
+      mountSpin(spinSlot, 'medium');
+      box.appendChild(spinSlot);
+      panel.appendChild(box);
+      return;
+    }
+
+    const form = el('form', 'hsr-vauth-form');
+
+    const radioGroup = el('div', 'hsr-vauth-radio-group');
+    radioGroup.setAttribute('role', 'radiogroup');
+    radioGroup.setAttribute(
+      'aria-label',
+      isLinkingZalo
+        ? 'Bạn có muốn tích hợp với tài khoản Zalo không?'
+        : 'Bạn có muốn tích hợp với tài khoản Google không?'
+    );
+
+    const phoneSlot = el('div');
+
+    const renderRadioOption = (val: 'yes' | 'no', labelText: string): HTMLLabelElement => {
+      const optionLabel = el(
+        'label',
+        `hsr-vauth-radio-option${linkChoice === val ? ' is-selected' : ''}`
+      );
+      const radioInput = el('input', 'hsr-vauth-radio-input');
+      radioInput.type = 'radio';
+      radioInput.name = 'hsr-link-account-choice';
+      radioInput.value = val;
+      radioInput.checked = linkChoice === val;
+      radioInput.disabled = isBusy;
+      radioInput.addEventListener('change', () => {
+        linkChoice = val;
+        if (notice?.kind === 'error') {
+          notice = null;
+        }
+        render();
+      });
+
+      optionLabel.appendChild(radioInput);
+      optionLabel.appendChild(el('span', undefined, labelText));
+      return optionLabel;
+    };
+
+    radioGroup.appendChild(renderRadioOption('yes', 'Có'));
+    radioGroup.appendChild(renderRadioOption('no', 'Không'));
+    form.appendChild(radioGroup);
+
+    if (isLinkingZalo && linkChoice === 'yes') {
+      phoneSlot.appendChild(
+        createInputRow({
+          id: 'hsr-link-zalo-phone',
+          label: 'Số điện thoại',
+          type: 'tel',
+          value: linkPhoneVal,
+          placeholder: 'Ví dụ: 0912345678',
+          autoComplete: 'tel',
+          iconName: 'phone',
+          disabled: isBusy,
+          onInput: (val) => {
+            linkPhoneVal = val;
+          },
+        })
+      );
+      form.appendChild(phoneSlot);
+    }
+
+    const continueBtn = el('button', 'hsr-vauth-btn');
+    continueBtn.type = 'submit';
+    continueBtn.disabled = isBusy;
+
+    const isOAuthBusy =
+      loadingAction === 'oauth-google' || loadingAction === 'oauth-zalo';
+    if (loadingAction === 'link-skip') {
+      const spinSlot = el('span');
+      mountSpin(spinSlot, 'small');
+      continueBtn.appendChild(spinSlot);
+      continueBtn.appendChild(el('span', undefined, 'Đang đăng nhập...'));
+    } else if (isOAuthBusy) {
+      const spinSlot = el('span');
+      mountSpin(spinSlot, 'small');
+      continueBtn.appendChild(spinSlot);
+      continueBtn.appendChild(
+        el(
+          'span',
+          undefined,
+          isLinkingZalo ? 'Đang chuyển tới Zalo...' : 'Đang chuyển tới Google...'
+        )
+      );
+    } else {
+      continueBtn.textContent = 'Tiếp tục';
+    }
+    form.appendChild(continueBtn);
+
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (loadingAction !== 'none') return;
+
+      if (!linkChoice) {
+        notice = {
+          kind: 'error',
+          text: 'Vui lòng chọn Có hoặc Không trước khi tiếp tục.',
+        };
+        render();
+        return;
+      }
+
+      if (linkChoice === 'no') {
+        loadingAction = 'link-skip';
+        notice = null;
+        render();
+
+        try {
+          const res = await fetch('/api/auth/link-skip', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'same-origin',
+            cache: 'no-store',
+          });
+          const data = (await res.json()) as {
+            accessToken?: string;
+            error?: string;
+          };
+          if (!res.ok || !data.accessToken) {
+            throw new Error(data.error || 'Không thể hoàn tất đăng nhập.');
+          }
+          setInMemoryAccessToken(data.accessToken);
+          if (!destroyed) {
+            onAuthenticated();
+          }
+        } catch (err) {
+          if (destroyed) return;
+          loadingAction = 'none';
+          notice = {
+            kind: 'error',
+            text: err instanceof Error ? err.message : 'Không thể hoàn tất đăng nhập.',
+          };
+          render();
+        }
+        return;
+      }
+
+      if (isLinkingZalo && !linkPhoneVal.trim()) {
+        notice = {
+          kind: 'error',
+          text: 'Vui lòng nhập số điện thoại trước khi tích hợp với Zalo.',
+        };
+        render();
+        return;
+      }
+
+      await startOAuth(targetProvider, 'link', isLinkingZalo ? linkPhoneVal : undefined);
+    });
+
+    panel.appendChild(form);
+  };
+
   const renderCallbackView = (main: HTMLElement) => {
     const title = el('h1', 'hsr-vauth-title', 'Xác thực tài khoản');
     main.appendChild(title);
@@ -790,20 +1047,30 @@ export function mountAuthView(options: MountAuthViewOptions): () => void {
     if (notice) {
       panel.appendChild(renderNotice(notice));
       const row = el('div', 'hsr-vauth-btn-row');
+      if (callbackIsLinkConflict) {
+        const backToLink = el('button', 'hsr-vauth-btn', 'Quay lại tích hợp');
+        backToLink.type = 'button';
+        backToLink.addEventListener('click', () => {
+          window.location.assign('/auth?tab=signup&step=link-account');
+        });
+        row.appendChild(backToLink);
+      }
+
       const backSignin = el('button', 'hsr-vauth-btn', 'Về trang Đăng nhập');
       backSignin.type = 'button';
       backSignin.addEventListener('click', () => {
         window.location.assign('/auth?tab=signin');
       });
-
-      const goSignup = el('button', 'hsr-vauth-btn', 'Chuyển sang Đăng ký');
-      goSignup.type = 'button';
-      goSignup.addEventListener('click', () => {
-        window.location.assign('/auth?tab=signup');
-      });
-
       row.appendChild(backSignin);
-      row.appendChild(goSignup);
+
+      if (!callbackIsLinkConflict) {
+        const goSignup = el('button', 'hsr-vauth-btn', 'Chuyển sang Đăng ký');
+        goSignup.type = 'button';
+        goSignup.addEventListener('click', () => {
+          window.location.assign('/auth?tab=signup');
+        });
+        row.appendChild(goSignup);
+      }
       panel.appendChild(row);
     } else {
       const box = el('div', 'hsr-vauth-callback-box');
@@ -833,11 +1100,19 @@ export function mountAuthView(options: MountAuthViewOptions): () => void {
       renderCallbackView(main);
     } else {
       const isCreatePassword = activeTab === 'signup' && signupStep === 'create-password';
+      const isLinkAccount = activeTab === 'signup' && signupStep === 'link-account';
+      const targetLinkProvider: OAuthProvider =
+        pendingLinkOffer?.targetProvider === 'zalo' ? 'zalo' : 'google';
+
       const headingText = isCreatePassword
         ? 'Tạo mật khẩu'
-        : activeTab === 'signup'
-          ? 'Đăng ký'
-          : 'Đăng nhập';
+        : isLinkAccount
+          ? targetLinkProvider === 'zalo'
+            ? 'Tích hợp với tài khoản Zalo'
+            : 'Tích hợp với tài khoản Google'
+          : activeTab === 'signup'
+            ? 'Đăng ký'
+            : 'Đăng nhập';
       document.title = `${headingText} — Mô hình Cảnh báo An toàn Đường sắt`;
 
       if (isCreatePassword) {
@@ -850,6 +1125,17 @@ export function mountAuthView(options: MountAuthViewOptions): () => void {
             isZalo
               ? 'Nhập số điện thoại và tạo mật khẩu cho tài khoản mới.'
               : 'Tài khoản sử dụng Gmail đã xác thực làm tên đăng nhập. Hãy tạo mật khẩu mới.'
+          )
+        );
+      } else if (isLinkAccount) {
+        main.appendChild(el('h1', 'hsr-vauth-title', headingText));
+        main.appendChild(
+          el(
+            'p',
+            'hsr-vauth-subtitle',
+            targetLinkProvider === 'zalo'
+              ? 'Bạn có muốn tích hợp với tài khoản Zalo không?'
+              : 'Bạn có muốn tích hợp với tài khoản Google không?'
           )
         );
       } else {
@@ -865,6 +1151,8 @@ export function mountAuthView(options: MountAuthViewOptions): () => void {
         renderSignInPanel(panel);
       } else if (signupStep === 'create-password') {
         renderCreatePasswordStep(panel);
+      } else if (signupStep === 'link-account') {
+        renderLinkAccountStep(panel);
       } else {
         renderSignUpOAuthStep(panel);
       }
@@ -929,6 +1217,13 @@ export function mountAuthView(options: MountAuthViewOptions): () => void {
             return;
           }
 
+          if (result.status === 'link_conflict') {
+            callbackIsLinkConflict = true;
+            throw new Error(
+              result.error || 'Tài khoản liên kết đã được sử dụng. Vui lòng thử tài khoản khác.'
+            );
+          }
+
           throw new Error(result.error || 'Xác thực không thành công.');
         } catch (err) {
           if (destroyed) return;
@@ -943,6 +1238,8 @@ export function mountAuthView(options: MountAuthViewOptions): () => void {
     }
   } else if (activeTab === 'signup' && signupStep === 'create-password') {
     void checkPendingSignup(false);
+  } else if (activeTab === 'signup' && signupStep === 'link-account') {
+    void checkPendingLinkOffer(false);
   }
 
   return () => {

@@ -8,6 +8,8 @@ const API_ROUTE_MAP: Record<string, string> = {
   '/api/auth/oauth/callback': '/api/auth/oauth/callback.ts',
   '/api/auth/oauth/pending': '/api/auth/oauth/pending.ts',
   '/api/auth/signup-complete': '/api/auth/signup-complete.ts',
+  '/api/auth/link-pending': '/api/auth/link-pending.ts',
+  '/api/auth/link-skip': '/api/auth/link-skip.ts',
   '/api/auth/login-password': '/api/auth/login-password.ts',
   '/api/auth/logout': '/api/auth/logout.ts',
   '/api/tickets': '/api/tickets/index.ts',

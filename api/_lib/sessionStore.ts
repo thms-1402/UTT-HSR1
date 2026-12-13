@@ -1,6 +1,7 @@
 import type { IncomingMessage } from 'node:http';
 import type { SupabaseClient, User } from '@supabase/supabase-js';
 import {
+  COOKIE_LINK_ID,
   COOKIE_PKCE_ID,
   COOKIE_SESSION_ID,
   COOKIE_SIGNUP_ID,
@@ -16,6 +17,7 @@ import {
   syncPublicUserRow,
   timingSafeEqualStr,
   unsealPayload,
+  type OAuthIntent,
   type OAuthProvider,
   type ServerAuthConfig,
   type UserRole,
@@ -24,6 +26,7 @@ import {
 const SESSION_TTL_SECONDS = 7 * 24 * 60 * 60;
 const PKCE_TTL_SECONDS = 10 * 60;
 const SIGNUP_TTL_SECONDS = 15 * 60;
+const LINK_TTL_SECONDS = 15 * 60;
 
 interface SessionCookieEnvelope {
   sid?: string;
@@ -39,7 +42,9 @@ interface PkceCookieEnvelope {
   provider?: OAuthProvider;
   state?: string;
   codeVerifier?: string;
-  intent?: 'signin' | 'signup';
+  intent?: OAuthIntent;
+  userId?: string;
+  phone?: string;
   exp: number;
 }
 
@@ -54,11 +59,22 @@ interface SignupCookieEnvelope {
   exp: number;
 }
 
+interface LinkCookieEnvelope {
+  fid?: string;
+  userId?: string;
+  registeredProvider?: OAuthProvider;
+  targetProvider?: OAuthProvider;
+  username?: string;
+  exp: number;
+}
+
 export interface StoredPkceFlow {
   provider: OAuthProvider;
   state: string;
   codeVerifier: string;
-  intent: 'signin' | 'signup';
+  intent: OAuthIntent;
+  userId?: string;
+  phone?: string;
 }
 
 export interface StoredSignupFlow {
@@ -69,6 +85,14 @@ export interface StoredSignupFlow {
   name: string;
   avatar: string;
   oauthAccessToken: string;
+}
+
+export interface StoredLinkFlow {
+  fid?: string;
+  userId: string;
+  registeredProvider: OAuthProvider;
+  targetProvider: OAuthProvider;
+  username: string;
 }
 
 export interface AuthenticatedSession {
@@ -91,6 +115,7 @@ export function buildClearAllAuthCookies(req: IncomingMessage): string[] {
     clearCookieHeader(req, COOKIE_SESSION_ID),
     clearCookieHeader(req, COOKIE_PKCE_ID),
     clearCookieHeader(req, COOKIE_SIGNUP_ID),
+    clearCookieHeader(req, COOKIE_LINK_ID),
     ...LEGACY_COOKIES.map((name) => clearCookieHeader(req, name)),
   ];
 }
@@ -324,6 +349,10 @@ export async function revokeAppSession(
     cookies[COOKIE_PKCE_ID],
     config.cookieSecret
   );
+  const linkEnv = unsealPayload<LinkCookieEnvelope>(
+    cookies[COOKIE_LINK_ID],
+    config.cookieSecret
+  );
 
   let googleTokenToRevoke =
     (sessEnv?.oauthProvider === 'google' ? sessEnv.oauthAccessToken : '') ||
@@ -371,6 +400,13 @@ export async function revokeAppSession(
         .update({ consumed_at: new Date().toISOString() })
         .eq('id', pkceEnv.fid);
     }
+
+    if (linkEnv?.fid) {
+      await adminClient
+        .from('oauth_flows')
+        .update({ consumed_at: new Date().toISOString() })
+        .eq('id', linkEnv.fid);
+    }
   }
 
   if (googleTokenToRevoke) {
@@ -398,6 +434,8 @@ export async function createOAuthPkceFlow(
       state: flow.state,
       code_verifier: flow.codeVerifier,
       intent: flow.intent,
+      user_id: flow.userId || null,
+      phone: flow.phone || '',
       expires_at: expiresAtIso,
     })
     .select('id')
@@ -435,7 +473,7 @@ export async function consumeOAuthPkceFlow(
   if (env.fid) {
     const { data, error } = await adminClient
       .from('oauth_flows')
-      .select('id, provider, state, code_verifier, intent, expires_at, consumed_at')
+      .select('id, provider, state, code_verifier, intent, user_id, phone, expires_at, consumed_at')
       .eq('id', env.fid)
       .eq('flow_type', 'pkce')
       .maybeSingle();
@@ -451,11 +489,16 @@ export async function consumeOAuthPkceFlow(
       if (new Date(data.expires_at).getTime() <= Date.now()) return null;
       if (!timingSafeEqualStr(String(data.state), stateParam)) return null;
 
+      const parsedIntent: OAuthIntent =
+        data.intent === 'signup' ? 'signup' : data.intent === 'link' ? 'link' : 'signin';
+
       return {
         provider: data.provider === 'zalo' ? 'zalo' : 'google',
         state: String(data.state),
         codeVerifier: String(data.code_verifier),
-        intent: data.intent === 'signup' ? 'signup' : 'signin',
+        intent: parsedIntent,
+        userId: data.user_id ? String(data.user_id) : undefined,
+        phone: data.phone ? String(data.phone) : undefined,
       };
     }
   }
@@ -464,11 +507,16 @@ export async function consumeOAuthPkceFlow(
     return null;
   }
 
+  const fallbackIntent: OAuthIntent =
+    env.intent === 'signup' ? 'signup' : env.intent === 'link' ? 'link' : 'signin';
+
   return {
     provider: env.provider === 'zalo' ? 'zalo' : 'google',
     state: env.state,
     codeVerifier: env.codeVerifier,
-    intent: env.intent === 'signup' ? 'signup' : 'signin',
+    intent: fallbackIntent,
+    userId: env.userId,
+    phone: env.phone,
   };
 }
 
@@ -561,6 +609,116 @@ export async function readOAuthSignupFlow(
 }
 
 export async function markOAuthSignupFlowConsumed(
+  adminClient: SupabaseClient,
+  fid?: string
+): Promise<void> {
+  if (!fid) return;
+  await adminClient
+    .from('oauth_flows')
+    .update({ consumed_at: new Date().toISOString() })
+    .eq('id', fid);
+}
+
+export async function createOAuthLinkFlow(
+  req: IncomingMessage,
+  adminClient: SupabaseClient,
+  config: ServerAuthConfig,
+  flow: Omit<StoredLinkFlow, 'fid'>
+): Promise<string> {
+  const expiresAtIso = new Date(Date.now() + LINK_TTL_SECONDS * 1000).toISOString();
+
+  const { data, error } = await adminClient
+    .from('oauth_flows')
+    .insert({
+      flow_type: 'link',
+      provider: flow.targetProvider,
+      registered_provider: flow.registeredProvider,
+      user_id: flow.userId,
+      intent: 'link',
+      email: flow.username,
+      expires_at: expiresAtIso,
+    })
+    .select('id')
+    .single();
+
+  if (!error && data?.id) {
+    const sealed = sealPayload(
+      { fid: String(data.id), exp: Date.now() + LINK_TTL_SECONDS * 1000 },
+      config.cookieSecret
+    );
+    return serializeCookie(req, COOKIE_LINK_ID, sealed, LINK_TTL_SECONDS);
+  }
+
+  if (error && !isMissingSchemaError(error)) {
+    throw new Error(`Không thể lưu trạng thái tích hợp tài khoản: ${error.message}`);
+  }
+
+  const fallback = sealPayload(
+    { ...flow, exp: Date.now() + LINK_TTL_SECONDS * 1000 },
+    config.cookieSecret
+  );
+  return serializeCookie(req, COOKIE_LINK_ID, fallback, LINK_TTL_SECONDS);
+}
+
+export async function readOAuthLinkFlow(
+  req: IncomingMessage,
+  adminClient: SupabaseClient,
+  config: ServerAuthConfig
+): Promise<StoredLinkFlow | null> {
+  const cookies = parseCookies(req);
+  const env = unsealPayload<LinkCookieEnvelope>(cookies[COOKIE_LINK_ID], config.cookieSecret);
+  if (!env) return null;
+
+  if (env.fid) {
+    const { data, error } = await adminClient
+      .from('oauth_flows')
+      .select('id, provider, registered_provider, user_id, email, expires_at, consumed_at')
+      .eq('id', env.fid)
+      .eq('flow_type', 'link')
+      .maybeSingle();
+
+    if (error && !isMissingSchemaError(error)) return null;
+    if (!error) {
+      if (!data || data.consumed_at || !data.user_id) return null;
+      if (new Date(data.expires_at).getTime() <= Date.now()) return null;
+
+      const targetProvider: OAuthProvider = data.provider === 'zalo' ? 'zalo' : 'google';
+      const registeredProvider: OAuthProvider =
+        data.registered_provider === 'zalo'
+          ? 'zalo'
+          : targetProvider === 'zalo'
+            ? 'google'
+            : 'zalo';
+
+      return {
+        fid: String(data.id),
+        userId: String(data.user_id),
+        registeredProvider,
+        targetProvider,
+        username: String(data.email || ''),
+      };
+    }
+  }
+
+  if (!env.userId) return null;
+
+  const targetProvider: OAuthProvider = env.targetProvider === 'zalo' ? 'zalo' : 'google';
+  const registeredProvider: OAuthProvider =
+    env.registeredProvider === 'zalo'
+      ? 'zalo'
+      : targetProvider === 'zalo'
+        ? 'google'
+        : 'zalo';
+
+  return {
+    userId: env.userId,
+    registeredProvider,
+    targetProvider,
+    username: env.username || '',
+  };
+}
+
+export async function markOAuthLinkFlowConsumed(
   adminClient: SupabaseClient,
   fid?: string
 ): Promise<void> {

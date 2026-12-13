@@ -36,23 +36,34 @@ create table if not exists public.app_sessions (
 create index if not exists idx_app_sessions_user_id on public.app_sessions (user_id);
 create index if not exists idx_app_sessions_expires_at on public.app_sessions (expires_at);
 
--- 3. OAuth PKCE & pending first-time signup flows stored in Supabase Database
+-- 3. OAuth PKCE, pending first-time signup, and post-signup link flows stored in Supabase Database
 create table if not exists public.oauth_flows (
   id uuid primary key default gen_random_uuid(),
-  flow_type text not null check (flow_type in ('pkce', 'signup')),
+  flow_type text not null check (flow_type in ('pkce', 'signup', 'link')),
   provider text not null check (provider in ('google', 'zalo')),
+  registered_provider text not null default '',
+  user_id uuid references auth.users (id) on delete cascade,
   state text not null default '',
   code_verifier text not null default '',
-  intent text not null default 'signin' check (intent in ('signin', 'signup')),
+  intent text not null default 'signin' check (intent in ('signin', 'signup', 'link')),
   provider_id text not null default '',
   email text not null default '',
   name text not null default '',
   avatar text not null default '',
+  phone text not null default '',
   oauth_access_token text not null default '',
   expires_at timestamptz not null,
   consumed_at timestamptz,
   created_at timestamptz not null default now()
 );
+
+alter table public.oauth_flows add column if not exists registered_provider text not null default '';
+alter table public.oauth_flows add column if not exists user_id uuid references auth.users (id) on delete cascade;
+alter table public.oauth_flows add column if not exists phone text not null default '';
+alter table public.oauth_flows drop constraint if exists oauth_flows_flow_type_check;
+alter table public.oauth_flows add constraint oauth_flows_flow_type_check check (flow_type in ('pkce', 'signup', 'link'));
+alter table public.oauth_flows drop constraint if exists oauth_flows_intent_check;
+alter table public.oauth_flows add constraint oauth_flows_intent_check check (intent in ('signin', 'signup', 'link'));
 
 create index if not exists idx_oauth_flows_expires_at on public.oauth_flows (expires_at);
 
@@ -130,6 +141,8 @@ begin
     else 'normal'
   end;
   v_provider := case
+    when coalesce(new.raw_app_meta_data ->> 'registered_provider', '') in ('google', 'zalo')
+      then new.raw_app_meta_data ->> 'registered_provider'
     when coalesce(new.raw_app_meta_data ->> 'zalo_id', '') <> '' then 'zalo'
     when coalesce(new.raw_app_meta_data ->> 'provider', 'google') = 'zalo' then 'zalo'
     else 'google'

@@ -1,15 +1,13 @@
 import type { ServerResponse } from 'node:http';
 import {
-  COOKIE_PKCE_ID,
   COOKIE_SIGNUP_ID,
-  LEGACY_COOKIES,
   appendSetCookies,
   assertCookieSecret,
   clearCookieHeader,
+  findConflictingUserByContact,
   findUserByProviderId,
   getServerConfig,
   getSupabaseAdmin,
-  getSupabasePublic,
   normalizePhoneNumber,
   readJsonBody,
   sendJson,
@@ -18,7 +16,7 @@ import {
   type VercelRequestLike,
 } from '../_lib/authHelpers.js';
 import {
-  createAppSession,
+  createOAuthLinkFlow,
   markOAuthSignupFlowConsumed,
   readOAuthSignupFlow,
 } from '../_lib/sessionStore.js';
@@ -115,12 +113,29 @@ export default async function handler(
       return;
     }
 
+    const contactConflict = await findConflictingUserByContact(supabaseAdmin, {
+      excludeUserId: '',
+      email: googleEmail || undefined,
+      displayPhone: displayPhone || undefined,
+      canonicalDigits: canonicalDigits || undefined,
+    });
+    if (contactConflict) {
+      sendJson(res, 409, {
+        error:
+          provider === 'google'
+            ? 'Địa chỉ Gmail này đã được sử dụng trước đó. Vui lòng chuyển sang Đăng nhập.'
+            : 'Số điện thoại này đã được sử dụng. Vui lòng nhập số điện thoại khác hoặc đăng nhập.',
+      });
+      return;
+    }
+
     const { data: createdData, error: createErr } = await supabaseAdmin.auth.admin.createUser({
       email: authEmail,
       password,
       email_confirm: true,
       app_metadata: {
         provider,
+        registered_provider: provider,
         providers: [provider, provider === 'google' ? 'password' : 'phone_password'],
         role: 'normal',
         username,
@@ -139,8 +154,8 @@ export default async function handler(
       },
     });
 
-    if (createErr) {
-      const msg = createErr.message.toLowerCase();
+    if (createErr || !createdData?.user) {
+      const msg = (createErr?.message || '').toLowerCase();
       if (msg.includes('already') || msg.includes('exists') || msg.includes('duplicate')) {
         sendJson(res, 409, {
           error:
@@ -150,59 +165,29 @@ export default async function handler(
         });
         return;
       }
-      sendJson(res, 400, { error: `Không thể tạo tài khoản: ${createErr.message}` });
+      sendJson(res, 400, {
+        error: `Không thể tạo tài khoản: ${createErr?.message || 'Lỗi không xác định'}`,
+      });
       return;
     }
 
-    if (createdData?.user) {
-      await syncPublicUserRow(supabaseAdmin, createdData.user);
-    }
-
+    await syncPublicUserRow(supabaseAdmin, createdData.user);
     await markOAuthSignupFlowConsumed(supabaseAdmin, pending.fid);
 
-    const { data: linkData, error: linkErr } = await supabaseAdmin.auth.admin.generateLink({
-      type: 'magiclink',
-      email: authEmail,
+    const targetProvider: OAuthProvider = provider === 'zalo' ? 'google' : 'zalo';
+    const linkCookie = await createOAuthLinkFlow(req, supabaseAdmin, config, {
+      userId: createdData.user.id,
+      registeredProvider: provider,
+      targetProvider,
+      username,
     });
 
-    if (!linkErr && linkData?.properties?.hashed_token) {
-      const supabasePublic = getSupabasePublic(config);
-      const { data: otpData, error: otpErr } = await supabasePublic.auth.verifyOtp({
-        token_hash: linkData.properties.hashed_token,
-        type: 'email',
-      });
-
-      const resolvedUserId = otpData?.user?.id || createdData?.user?.id || '';
-      if (!otpErr && otpData?.session && resolvedUserId) {
-        const sessionCookie = await createAppSession(req, supabaseAdmin, config, {
-          userId: resolvedUserId,
-          accessToken: otpData.session.access_token,
-          refreshToken: otpData.session.refresh_token,
-          oauthProvider: provider,
-          oauthAccessToken: pending.oauthAccessToken,
-        });
-
-        appendSetCookies(res, [
-          clearCookieHeader(req, COOKIE_SIGNUP_ID),
-          clearCookieHeader(req, COOKIE_PKCE_ID),
-          ...LEGACY_COOKIES.map((name) => clearCookieHeader(req, name)),
-          sessionCookie,
-        ]);
-
-        sendJson(res, 200, {
-          status: 'created',
-          username,
-          accessToken: otpData.session.access_token,
-          email: authEmail,
-        });
-        return;
-      }
-    }
-
-    appendSetCookies(res, [clearCookieHeader(req, COOKIE_SIGNUP_ID)]);
+    appendSetCookies(res, [clearCookieHeader(req, COOKIE_SIGNUP_ID), linkCookie]);
 
     sendJson(res, 200, {
-      status: 'created_login_required',
+      status: 'needs_link_offer',
+      registeredProvider: provider,
+      targetProvider,
       username,
     });
   } catch (err) {
