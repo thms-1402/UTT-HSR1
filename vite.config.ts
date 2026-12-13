@@ -3,6 +3,7 @@ import react from '@vitejs/plugin-react';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 
 const API_ROUTE_MAP: Record<string, string> = {
+  '/api/auth/session': '/api/auth/session.ts',
   '/api/auth/oauth/start': '/api/auth/oauth/start.ts',
   '/api/auth/oauth/callback': '/api/auth/oauth/callback.ts',
   '/api/auth/oauth/pending': '/api/auth/oauth/pending.ts',

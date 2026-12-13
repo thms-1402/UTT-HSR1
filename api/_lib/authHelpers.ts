@@ -8,6 +8,7 @@ export type UserRole = 'normal' | 'admin';
 export const COOKIE_PKCE = 'hsr_oauth_pkce';
 export const COOKIE_SIGNUP = 'hsr_oauth_signup';
 export const COOKIE_OAUTH_SESSION = 'hsr_oauth_session';
+export const COOKIE_SB_SESSION = 'hsr_sb_session';
 
 const PKCE_CHARSET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
 
@@ -349,9 +350,11 @@ export function isMissingSchemaError(err: { code?: string; message?: string } | 
   const msg = String(err.message || '').toLowerCase();
   return (
     code === '42P01' ||
+    code === '42501' ||
     code === 'PGRST205' ||
     msg.includes('does not exist') ||
-    msg.includes('schema cache')
+    msg.includes('schema cache') ||
+    msg.includes('permission denied')
   );
 }
 
@@ -417,26 +420,92 @@ export async function syncPublicUserRow(
   }
 }
 
+export interface SupabaseSessionCookiePayload {
+  accessToken: string;
+  refreshToken: string;
+  exp: number;
+}
+
+export function buildSupabaseSessionCookie(
+  req: IncomingMessage,
+  accessToken: string,
+  refreshToken: string,
+  secret: string
+): string {
+  const sealed = sealPayload(
+    {
+      accessToken,
+      refreshToken,
+      exp: Date.now() + 7 * 24 * 60 * 60 * 1000,
+    },
+    secret
+  );
+  return serializeCookie(req, COOKIE_SB_SESSION, sealed, 7 * 24 * 60 * 60);
+}
+
 export interface AuthenticatedRequestContext {
   user: User;
   role: UserRole;
   username: string;
   fullName: string;
+  accessToken: string;
+  refreshedCookieHeader?: string;
 }
 
 export async function authenticateRequestUser(
   req: IncomingMessage,
-  adminClient: SupabaseClient
+  adminClient: SupabaseClient,
+  config?: ServerAuthConfig
 ): Promise<AuthenticatedRequestContext | null> {
   const authHeader = String(req.headers.authorization || '');
   const match = /^Bearer\s+(.+)$/i.exec(authHeader);
-  const token = match?.[1]?.trim() || '';
-  if (!token) return null;
+  let token = match?.[1]?.trim() || '';
+  let refreshToken = '';
+  let refreshedCookieHeader: string | undefined;
 
-  const { data, error } = await adminClient.auth.getUser(token);
-  if (error || !data?.user) return null;
+  if (config?.cookieSecret) {
+    const cookies = parseCookies(req);
+    const cookiePayload = unsealPayload<SupabaseSessionCookiePayload>(
+      cookies[COOKIE_SB_SESSION],
+      config.cookieSecret
+    );
+    if (cookiePayload) {
+      if (!token) token = cookiePayload.accessToken;
+      refreshToken = cookiePayload.refreshToken;
+    }
+  }
 
-  const user = data.user;
+  if (!token && !refreshToken) return null;
+
+  let user: User | null = null;
+  if (token) {
+    const { data, error } = await adminClient.auth.getUser(token);
+    if (!error && data?.user) {
+      user = data.user;
+    }
+  }
+
+  // If access token expired, refresh using Supabase Auth and rotate the HttpOnly cookie
+  if (!user && refreshToken && config) {
+    const supabasePublic = getSupabasePublic(config);
+    const { data: refreshData, error: refreshErr } =
+      await supabasePublic.auth.refreshSession({ refresh_token: refreshToken });
+    if (!refreshErr && refreshData?.session && refreshData?.user) {
+      user = refreshData.user;
+      token = refreshData.session.access_token;
+      if (config.cookieSecret) {
+        refreshedCookieHeader = buildSupabaseSessionCookie(
+          req,
+          refreshData.session.access_token,
+          refreshData.session.refresh_token,
+          config.cookieSecret
+        );
+      }
+    }
+  }
+
+  if (!user) return null;
+
   let role = resolveUserRoleFromAuthUser(user);
   let username = resolveUsernameFromAuthUser(user);
 
@@ -456,5 +525,5 @@ export async function authenticateRequestUser(
   const userMeta = (user.user_metadata || {}) as Record<string, unknown>;
   const fullName = String(userMeta.full_name || username || 'Người dùng');
 
-  return { user, role, username, fullName };
+  return { user, role, username, fullName, accessToken: token, refreshedCookieHeader };
 }

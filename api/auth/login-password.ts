@@ -1,10 +1,15 @@
 import type { ServerResponse } from 'node:http';
 import {
+  appendSetCookies,
+  assertCookieSecret,
+  buildSupabaseSessionCookie,
   getServerConfig,
+  getSupabaseAdmin,
   getSupabasePublic,
   normalizePhoneNumber,
   readJsonBody,
   sendJson,
+  syncPublicUserRow,
   type VercelRequestLike,
 } from '../_lib/authHelpers.js';
 
@@ -19,6 +24,8 @@ export default async function handler(
 
   try {
     const config = getServerConfig();
+    assertCookieSecret(config);
+
     const body = await readJsonBody<{
       identifier?: string;
       phone?: string;
@@ -66,19 +73,28 @@ export default async function handler(
       password,
     });
 
-    if (error || !data?.session) {
+    if (error || !data?.session || !data?.user) {
       sendJson(res, 401, {
         error: 'Thông tin đăng nhập hoặc mật khẩu không chính xác.',
       });
       return;
     }
 
+    const supabaseAdmin = getSupabaseAdmin(config);
+    await syncPublicUserRow(supabaseAdmin, data.user);
+
+    appendSetCookies(res, [
+      buildSupabaseSessionCookie(
+        req,
+        data.session.access_token,
+        data.session.refresh_token,
+        config.cookieSecret
+      ),
+    ]);
+
     sendJson(res, 200, {
       status: 'authenticated',
-      session: {
-        access_token: data.session.access_token,
-        refresh_token: data.session.refresh_token,
-      },
+      accessToken: data.session.access_token,
     });
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Lỗi đăng nhập hệ thống.';

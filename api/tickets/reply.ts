@@ -1,5 +1,6 @@
 import type { ServerResponse } from 'node:http';
 import {
+  appendSetCookies,
   authenticateRequestUser,
   getServerConfig,
   getSupabaseAdmin,
@@ -21,11 +22,14 @@ export default async function handler(
   try {
     const config = getServerConfig();
     const supabaseAdmin = getSupabaseAdmin(config);
-    const ctx = await authenticateRequestUser(req, supabaseAdmin);
+    const ctx = await authenticateRequestUser(req, supabaseAdmin, config);
 
     if (!ctx) {
       sendJson(res, 401, { error: 'Vui lòng đăng nhập để gửi phản hồi.' });
       return;
+    }
+    if (ctx.refreshedCookieHeader) {
+      appendSetCookies(res, [ctx.refreshedCookieHeader]);
     }
 
     const body = await readJsonBody<{ ticketId?: string; message?: string }>(req);

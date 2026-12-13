@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import type { ServerResponse } from 'node:http';
 import {
+  appendSetCookies,
   authenticateRequestUser,
   getServerConfig,
   getSupabaseAdmin,
@@ -19,11 +20,14 @@ export default async function handler(
   try {
     const config = getServerConfig();
     const supabaseAdmin = getSupabaseAdmin(config);
-    const ctx = await authenticateRequestUser(req, supabaseAdmin);
+    const ctx = await authenticateRequestUser(req, supabaseAdmin, config);
 
     if (!ctx) {
       sendJson(res, 401, { error: 'Vui lòng đăng nhập để sử dụng Hòm thư hỗ trợ.' });
       return;
+    }
+    if (ctx.refreshedCookieHeader) {
+      appendSetCookies(res, [ctx.refreshedCookieHeader]);
     }
 
     if (req.method === 'GET') {

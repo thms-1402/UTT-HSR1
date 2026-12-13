@@ -16,11 +16,7 @@ import {
   SafetyCertificateFilled,
 } from '@ant-design/icons';
 import logoColourised from '../../logo_utt/colourised.webp';
-import {
-  completeSupabaseOtpSession,
-  setSupabaseSessionTokens,
-  signOutAll,
-} from '../lib/supabase';
+import { setInMemoryAccessToken, signOutAll } from '../lib/supabase';
 import './auth.css';
 
 export interface MountAuthViewOptions {
@@ -51,7 +47,7 @@ interface PendingOAuthProfile {
 interface CallbackResult {
   status?: 'authenticated' | 'needs_password' | 'no_account' | 'already_registered';
   provider?: OAuthProvider;
-  tokenHash?: string;
+  accessToken?: string;
   profile?: PendingOAuthProfile;
   error?: string;
 }
@@ -558,16 +554,13 @@ export function mountAuthView(options: MountAuthViewOptions): () => void {
         });
         const data = (await res.json()) as {
           error?: string;
-          session?: { access_token: string; refresh_token: string };
+          accessToken?: string;
         };
-        if (!res.ok || !data.session) {
-          throw new Error(data.error || 'Số điện thoại hoặc mật khẩu không chính xác.');
+        if (!res.ok || !data.accessToken) {
+          throw new Error(data.error || 'Thông tin đăng nhập hoặc mật khẩu không chính xác.');
         }
 
-        await setSupabaseSessionTokens(
-          data.session.access_token,
-          data.session.refresh_token
-        );
+        setInMemoryAccessToken(data.accessToken);
         if (!destroyed) {
           onAuthenticated();
         }
@@ -735,15 +728,15 @@ export function mountAuthView(options: MountAuthViewOptions): () => void {
         const data = (await res.json()) as {
           status?: string;
           username?: string;
-          tokenHash?: string;
+          accessToken?: string;
           error?: string;
         };
         if (!res.ok) {
           throw new Error(data.error || 'Không thể hoàn tất đăng ký tài khoản.');
         }
 
-        if (data.tokenHash) {
-          await completeSupabaseOtpSession(data.tokenHash);
+        if (data.accessToken) {
+          setInMemoryAccessToken(data.accessToken);
           if (!destroyed) {
             onAuthenticated();
           }
@@ -907,8 +900,8 @@ export function mountAuthView(options: MountAuthViewOptions): () => void {
           const result = await callCallbackOnce(code, state);
           if (destroyed) return;
 
-          if (result.status === 'authenticated' && result.tokenHash) {
-            await completeSupabaseOtpSession(result.tokenHash);
+          if (result.status === 'authenticated' && result.accessToken) {
+            setInMemoryAccessToken(result.accessToken);
             if (!destroyed) {
               onAuthenticated();
             }

@@ -143,7 +143,19 @@ as $$
   );
 $$;
 
--- 7. Row Level Security
+-- 7. Grants & Row Level Security
+grant usage on schema public to anon, authenticated, service_role;
+
+grant all privileges on table public.users to service_role;
+grant all privileges on table public.support_tickets to service_role;
+grant all privileges on table public.ticket_replies to service_role;
+
+grant select on table public.users to authenticated;
+grant select, insert, update on table public.support_tickets to authenticated;
+grant select, insert on table public.ticket_replies to authenticated;
+
+grant execute on function public.is_admin() to authenticated, service_role;
+
 alter table public.users enable row level security;
 alter table public.support_tickets enable row level security;
 alter table public.ticket_replies enable row level security;

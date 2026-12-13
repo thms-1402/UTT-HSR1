@@ -2,6 +2,7 @@ import type { ServerResponse } from 'node:http';
 import {
   COOKIE_OAUTH_SESSION,
   COOKIE_PKCE,
+  COOKIE_SB_SESSION,
   COOKIE_SIGNUP,
   appendSetCookies,
   clearCookieHeader,
@@ -63,6 +64,7 @@ export default async function handler(
     clearCookieHeader(req, COOKIE_PKCE),
     clearCookieHeader(req, COOKIE_SIGNUP),
     clearCookieHeader(req, COOKIE_OAUTH_SESSION),
+    clearCookieHeader(req, COOKIE_SB_SESSION),
   ]);
 
   sendJson(res, 200, { ok: true });

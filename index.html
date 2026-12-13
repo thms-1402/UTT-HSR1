@@ -180,20 +180,6 @@
           </div>
         </div>
       </div>
-      <script>
-        (function () {
-          try {
-            var path = window.location.pathname || '/';
-            var isAuthPath = path === '/auth' || path.indexOf('/auth/') === 0;
-            var isTicketPath = path === '/ticket' || path.indexOf('/ticket/') === 0;
-            var hasSession = Boolean(localStorage.getItem('sb-dgxkiqgaevpkscconyvc-auth-token'));
-            if (!isAuthPath && !isTicketPath && hasSession) {
-              var splash = document.querySelector('.hsr-boot-splash');
-              if (splash) splash.style.display = 'flex';
-            }
-          } catch (_) {}
-        })();
-      </script>
     </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

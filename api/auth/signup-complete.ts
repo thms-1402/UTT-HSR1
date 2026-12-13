@@ -4,10 +4,12 @@ import {
   COOKIE_SIGNUP,
   appendSetCookies,
   assertCookieSecret,
+  buildSupabaseSessionCookie,
   clearCookieHeader,
   findUserByProviderId,
   getServerConfig,
   getSupabaseAdmin,
+  getSupabasePublic,
   normalizePhoneNumber,
   parseCookies,
   readJsonBody,
@@ -184,24 +186,43 @@ export default async function handler(
       config.cookieSecret
     );
 
+    if (!linkErr && linkData?.properties?.hashed_token) {
+      const supabasePublic = getSupabasePublic(config);
+      const { data: otpData, error: otpErr } = await supabasePublic.auth.verifyOtp({
+        token_hash: linkData.properties.hashed_token,
+        type: 'email',
+      });
+
+      if (!otpErr && otpData?.session) {
+        appendSetCookies(res, [
+          clearCookieHeader(req, COOKIE_SIGNUP),
+          serializeCookie(req, COOKIE_OAUTH_SESSION, sessionMarker, 7 * 24 * 60 * 60),
+          buildSupabaseSessionCookie(
+            req,
+            otpData.session.access_token,
+            otpData.session.refresh_token,
+            config.cookieSecret
+          ),
+        ]);
+
+        sendJson(res, 200, {
+          status: 'created',
+          username,
+          accessToken: otpData.session.access_token,
+          email: authEmail,
+        });
+        return;
+      }
+    }
+
     appendSetCookies(res, [
       clearCookieHeader(req, COOKIE_SIGNUP),
       serializeCookie(req, COOKIE_OAUTH_SESSION, sessionMarker, 7 * 24 * 60 * 60),
     ]);
 
-    if (linkErr || !linkData?.properties?.hashed_token) {
-      sendJson(res, 200, {
-        status: 'created_login_required',
-        username,
-      });
-      return;
-    }
-
     sendJson(res, 200, {
-      status: 'created',
+      status: 'created_login_required',
       username,
-      tokenHash: linkData.properties.hashed_token,
-      email: authEmail,
     });
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Lỗi hoàn tất đăng ký tài khoản.';

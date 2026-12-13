@@ -142,16 +142,11 @@ export const TicketPage: React.FC<TicketPageProps> = ({
     setLoading(true);
     setSchemaMissing(null);
     try {
-      const accessToken = await getAccessToken();
-      if (!accessToken) {
-        throw new Error('Phiên đăng nhập đã hết hạn.');
-      }
-
+      const accessToken = getAccessToken();
       const res = await fetch('/api/tickets', {
         method: 'GET',
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-        },
+        credentials: 'same-origin',
+        headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : undefined,
       });
       const data = (await res.json()) as {
         code?: string;
@@ -210,14 +205,13 @@ export const TicketPage: React.FC<TicketPageProps> = ({
   }) => {
     setCreating(true);
     try {
-      const accessToken = await getAccessToken();
-      if (!accessToken) throw new Error('Phiên đăng nhập đã hết hạn.');
-
+      const accessToken = getAccessToken();
       const res = await fetch('/api/tickets', {
         method: 'POST',
+        credentials: 'same-origin',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${accessToken}`,
+          ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
         },
         body: JSON.stringify(values),
       });
@@ -251,14 +245,13 @@ export const TicketPage: React.FC<TicketPageProps> = ({
     if (!selectedTicket || !replyText.trim()) return;
     setReplying(true);
     try {
-      const accessToken = await getAccessToken();
-      if (!accessToken) throw new Error('Phiên đăng nhập đã hết hạn.');
-
+      const accessToken = getAccessToken();
       const res = await fetch('/api/tickets/reply', {
         method: 'POST',
+        credentials: 'same-origin',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${accessToken}`,
+          ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
         },
         body: JSON.stringify({
           ticketId: selectedTicket.id,
@@ -301,14 +294,13 @@ export const TicketPage: React.FC<TicketPageProps> = ({
     if (!selectedTicket) return;
     setUpdatingStatus(true);
     try {
-      const accessToken = await getAccessToken();
-      if (!accessToken) throw new Error('Phiên đăng nhập đã hết hạn.');
-
+      const accessToken = getAccessToken();
       const res = await fetch('/api/tickets/status', {
         method: 'POST',
+        credentials: 'same-origin',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${accessToken}`,
+          ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
         },
         body: JSON.stringify({
           ticketId: selectedTicket.id,

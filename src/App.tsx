@@ -14,7 +14,6 @@ import { TopControlBar } from './components/TopControlBar';
 import { TrackSchematicPanel } from './components/TrackSchematicPanel';
 import {
   signOutAll,
-  supabase,
   verifySupabaseSession,
   type AuthenticatedUserProfile,
 } from './lib/supabase';
@@ -1055,19 +1054,6 @@ export function App() {
 
   useEffect(() => {
     void syncSession();
-
-    const { data: authSub } = supabase.auth.onAuthStateChange((event, session) => {
-      if (event === 'SIGNED_OUT' || !session) {
-        setCurrentUser(null);
-        setAuthStatus('signed_out');
-      } else {
-        void syncSession();
-      }
-    });
-
-    return () => {
-      authSub.subscription.unsubscribe();
-    };
   }, [syncSession]);
 
   // Enforce route gate before user uses the website

@@ -6,10 +6,12 @@ import {
   appendSetCookies,
   assertCookieSecret,
   assertProviderConfig,
+  buildSupabaseSessionCookie,
   clearCookieHeader,
   findUserByProviderId,
   getServerConfig,
   getSupabaseAdmin,
+  getSupabasePublic,
   parseCookies,
   readJsonBody,
   sealPayload,
@@ -283,6 +285,19 @@ export default async function handler(
         return;
       }
 
+      const supabasePublic = getSupabasePublic(config);
+      const { data: otpData, error: otpErr } = await supabasePublic.auth.verifyOtp({
+        token_hash: linkData.properties.hashed_token,
+        type: 'email',
+      });
+
+      if (otpErr || !otpData?.session) {
+        sendJson(res, 500, {
+          error: `Không thể kích hoạt phiên Supabase: ${otpErr?.message || 'Lỗi xác thực.'}`,
+        });
+        return;
+      }
+
       const sessionMarker = sealPayload(
         {
           provider,
@@ -294,12 +309,18 @@ export default async function handler(
       );
       appendSetCookies(res, [
         serializeCookie(req, COOKIE_OAUTH_SESSION, sessionMarker, 7 * 24 * 60 * 60),
+        buildSupabaseSessionCookie(
+          req,
+          otpData.session.access_token,
+          otpData.session.refresh_token,
+          config.cookieSecret
+        ),
       ]);
 
       sendJson(res, 200, {
         status: 'authenticated',
         provider,
-        tokenHash: linkData.properties.hashed_token,
+        accessToken: otpData.session.access_token,
         email: existingUser.email,
       });
       return;
