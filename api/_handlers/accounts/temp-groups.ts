@@ -3,7 +3,7 @@ import {
   readJsonBody,
   sendJson,
   type VercelRequestLike,
-} from '../_lib/authHelpers.js';
+} from '../../_lib/authHelpers.js';
 import {
   computeTempAccountStatus,
   createTempGroupRecord,
@@ -20,7 +20,7 @@ import {
   updateTempGroupRecord,
   type TempAccountGroupRecord,
   type TempAccountRecord,
-} from '../_lib/tempAccountHelpers.js';
+} from '../../_lib/tempAccountHelpers.js';
 
 function computeGroupStatus(activationAt: string | null, expiresAt: string, nowMs = Date.now()) {
   const expMs = new Date(expiresAt).getTime();

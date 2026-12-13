@@ -8,8 +8,8 @@ import {
   sendJson,
   updateSupportTicketSafely,
   type VercelRequestLike,
-} from '../_lib/authHelpers.js';
-import { resolveAppSession } from '../_lib/sessionStore.js';
+} from '../../_lib/authHelpers.js';
+import { resolveAppSession } from '../../_lib/sessionStore.js';
 
 const VALID_STATUSES = new Set(['open', 'in_progress', 'answered', 'closed']);
 

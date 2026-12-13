@@ -16,8 +16,8 @@ import {
   sendJson,
   syncPublicUserRow,
   type VercelRequestLike,
-} from '../_lib/authHelpers.js';
-import { createAppSession } from '../_lib/sessionStore.js';
+} from '../../_lib/authHelpers.js';
+import { createAppSession } from '../../_lib/sessionStore.js';
 import {
   computeTempSessionTtlSeconds,
   countActiveUserSessions,
@@ -25,7 +25,7 @@ import {
   isUserDisabled,
   markTempAccountActivated,
   validateTempAccountAccess,
-} from '../_lib/tempAccountHelpers.js';
+} from '../../_lib/tempAccountHelpers.js';
 
 async function resolveFallbackAuthEmail(
   adminClient: SupabaseClient,

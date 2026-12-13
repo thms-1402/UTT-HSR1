@@ -301,6 +301,30 @@ export type VercelRequestLike = IncomingMessage & {
   query?: Record<string, string | string[] | undefined>;
 };
 
+export function extractSubPath(req: VercelRequestLike, basePrefix: string): string {
+  const url = new URL(req.url || '/', 'http://localhost');
+  if (!req.query) {
+    const q: Record<string, string | string[]> = {};
+    url.searchParams.forEach((v, k) => {
+      if (k !== '__path') q[k] = v;
+    });
+    req.query = q;
+  }
+  const rawParam = req.query?.__path ?? url.searchParams.get('__path');
+  if (typeof rawParam === 'string' && rawParam.trim()) {
+    return rawParam.replace(/^\/+|\/+$/g, '');
+  }
+  if (Array.isArray(rawParam) && rawParam.length > 0) {
+    return rawParam.join('/').replace(/^\/+|\/+$/g, '');
+  }
+  const pathname = url.pathname.replace(/\/+$/, '');
+  if (pathname === basePrefix) return '';
+  if (pathname.startsWith(`${basePrefix}/`)) {
+    return pathname.slice(basePrefix.length + 1);
+  }
+  return '';
+}
+
 export async function readJsonBody<T extends Record<string, unknown>>(
   req: VercelRequestLike
 ): Promise<T> {

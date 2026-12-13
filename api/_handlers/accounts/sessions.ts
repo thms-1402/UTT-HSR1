@@ -4,7 +4,7 @@ import {
   readJsonBody,
   sendJson,
   type VercelRequestLike,
-} from '../_lib/authHelpers.js';
+} from '../../_lib/authHelpers.js';
 import {
   computeTempSessionTtlSeconds,
   countActiveUserSessions,
@@ -14,7 +14,7 @@ import {
   requireAdminSession,
   revokeAllUserSessions,
   validateTempAccountAccess,
-} from '../_lib/tempAccountHelpers.js';
+} from '../../_lib/tempAccountHelpers.js';
 
 export default async function handler(
   req: VercelRequestLike,

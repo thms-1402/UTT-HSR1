@@ -11,7 +11,7 @@ import {
   syncPublicUserRow,
   type UserRole,
   type VercelRequestLike,
-} from '../_lib/authHelpers.js';
+} from '../../_lib/authHelpers.js';
 import {
   computeTempAccountStatus,
   deleteAccountCompletely,
@@ -23,7 +23,7 @@ import {
   requireAdminSession,
   revokeAllUserSessions,
   type TempAccountRecord,
-} from '../_lib/tempAccountHelpers.js';
+} from '../../_lib/tempAccountHelpers.js';
 
 export default async function handler(
   req: VercelRequestLike,

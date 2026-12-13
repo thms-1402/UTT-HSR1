@@ -6,7 +6,7 @@ import {
   syncPublicUserRow,
   type UserRole,
   type VercelRequestLike,
-} from '../_lib/authHelpers.js';
+} from '../../_lib/authHelpers.js';
 import {
   computeTempAccountStatus,
   createSingleTempAccount,
@@ -25,7 +25,7 @@ import {
   saveTempAccountRecord,
   type TempAccountGroupRecord,
   type TempAccountRecord,
-} from '../_lib/tempAccountHelpers.js';
+} from '../../_lib/tempAccountHelpers.js';
 
 async function resolveGroupForAssignment(
   adminClient: Parameters<typeof listAllAuthUsers>[0],

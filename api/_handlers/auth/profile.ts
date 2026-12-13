@@ -9,8 +9,8 @@ import {
   sendJson,
   syncPublicUserRow,
   type VercelRequestLike,
-} from '../_lib/authHelpers.js';
-import { resolveAppSession } from '../_lib/sessionStore.js';
+} from '../../_lib/authHelpers.js';
+import { resolveAppSession } from '../../_lib/sessionStore.js';
 
 const MAX_AVATAR_LEN = 300_000;
 

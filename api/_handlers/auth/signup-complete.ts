@@ -14,12 +14,12 @@ import {
   syncPublicUserRow,
   type OAuthProvider,
   type VercelRequestLike,
-} from '../_lib/authHelpers.js';
+} from '../../_lib/authHelpers.js';
 import {
   createOAuthLinkFlow,
   markOAuthSignupFlowConsumed,
   readOAuthSignupFlow,
-} from '../_lib/sessionStore.js';
+} from '../../_lib/sessionStore.js';
 
 export default async function handler(
   req: VercelRequestLike,

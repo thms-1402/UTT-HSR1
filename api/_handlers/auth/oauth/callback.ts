@@ -20,14 +20,14 @@ import {
   type OAuthProvider,
   type ServerAuthConfig,
   type VercelRequestLike,
-} from '../../_lib/authHelpers.js';
+} from '../../../_lib/authHelpers.js';
 import {
   consumeOAuthPkceFlow,
   createAppSession,
   createOAuthSignupFlow,
   markOAuthLinkFlowConsumed,
   readOAuthLinkFlow,
-} from '../../_lib/sessionStore.js';
+} from '../../../_lib/sessionStore.js';
 
 interface VerifiedOAuthProfile {
   provider: OAuthProvider;

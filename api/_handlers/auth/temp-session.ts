@@ -13,8 +13,8 @@ import {
   sendJson,
   syncPublicUserRow,
   type VercelRequestLike,
-} from '../_lib/authHelpers.js';
-import { createAppSession } from '../_lib/sessionStore.js';
+} from '../../_lib/authHelpers.js';
+import { createAppSession } from '../../_lib/sessionStore.js';
 import {
   computeTempSessionTtlSeconds,
   countActiveUserSessions,
@@ -23,7 +23,7 @@ import {
   markTempAccountActivated,
   validateTempAccountAccess,
   verifyTempAccessToken,
-} from '../_lib/tempAccountHelpers.js';
+} from '../../_lib/tempAccountHelpers.js';
 
 export default async function handler(
   req: VercelRequestLike,

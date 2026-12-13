@@ -10,8 +10,8 @@ import {
   syncPublicUserRow,
   type OAuthProvider,
   type VercelRequestLike,
-} from '../_lib/authHelpers.js';
-import { resolveAppSession } from '../_lib/sessionStore.js';
+} from '../../_lib/authHelpers.js';
+import { resolveAppSession } from '../../_lib/sessionStore.js';
 
 export default async function handler(
   req: VercelRequestLike,

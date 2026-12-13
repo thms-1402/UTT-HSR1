@@ -5,11 +5,11 @@ import {
   getSupabaseAdmin,
   sendJson,
   type VercelRequestLike,
-} from '../_lib/authHelpers.js';
+} from '../../_lib/authHelpers.js';
 import {
   buildClearAllAuthCookies,
   resolveAppSession,
-} from '../_lib/sessionStore.js';
+} from '../../_lib/sessionStore.js';
 
 export default async function handler(
   req: VercelRequestLike,

@@ -5,6 +5,26 @@
   "outputDirectory": "dist",
   "rewrites": [
     {
+      "source": "/api/auth/:path*",
+      "destination": "/api/auth?__path=:path*"
+    },
+    {
+      "source": "/api/accounts",
+      "destination": "/api/accounts"
+    },
+    {
+      "source": "/api/accounts/:path*",
+      "destination": "/api/accounts?__path=:path*"
+    },
+    {
+      "source": "/api/tickets",
+      "destination": "/api/tickets"
+    },
+    {
+      "source": "/api/tickets/:path*",
+      "destination": "/api/tickets?__path=:path*"
+    },
+    {
       "source": "/((?!api/).*)",
       "destination": "/index.html"
     }
