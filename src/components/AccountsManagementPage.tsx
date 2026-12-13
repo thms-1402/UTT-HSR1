@@ -405,10 +405,7 @@ export const AccountsManagementPage: React.FC<AccountsManagementPageProps> = ({
   const [sessionBusyId, setSessionBusyId] = useState<string | null>(null);
 
   useEffect(() => {
-    document.title =
-      activeTab === 'temp'
-        ? 'Tài khoản tạm thời — Quản lý tài khoản — UTT HSR'
-        : 'Quản lý tài khoản — UTT HSR';
+    document.title = 'Quản lý tài khoản';
   }, [activeTab]);
 
   const fetchAllData = useCallback(async () => {

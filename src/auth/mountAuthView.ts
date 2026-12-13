@@ -1112,7 +1112,7 @@ export function mountAuthView(options: MountAuthViewOptions): () => void {
 
     const main = el('main', 'hsr-vauth-main');
     if (isCallback) {
-      document.title = 'Xác thực tài khoản — UTT HSR';
+      document.title = 'Xác thực tài khoản';
       renderCallbackView(main);
     } else {
       const isCreatePassword = activeTab === 'signup' && signupStep === 'create-password';
@@ -1129,7 +1129,7 @@ export function mountAuthView(options: MountAuthViewOptions): () => void {
           : activeTab === 'signup'
             ? 'Đăng ký'
             : 'Đăng nhập';
-      document.title = `${headingText} — Mô hình Cảnh báo An toàn Đường sắt`;
+      document.title = headingText;
 
       if (isCreatePassword) {
         const isZalo = pendingProfile?.provider === 'zalo';

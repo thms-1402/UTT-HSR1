@@ -30,7 +30,7 @@ import type { AuthenticatedUserProfile, UserRole } from '../lib/supabase';
 import './tickets.css';
 
 export type TicketStatus = 'open' | 'in_progress' | 'answered' | 'closed';
-export type TicketCategory = 'technical' | 'account' | 'simulation' | 'other';
+export type TicketCategory = 'technical' | 'simulation' | 'account' | 'other';
 
 export interface TicketCreatorProfile {
   id: string;
@@ -100,9 +100,9 @@ const STATUS_LABEL: Record<TicketStatus, string> = {
 };
 
 const CATEGORY_LABEL: Record<TicketCategory, string> = {
-  technical: 'Kỹ thuật',
-  account: 'Tài khoản',
-  simulation: 'Mô phỏng',
+  technical: 'Hỗ trợ kỹ thuật',
+  simulation: 'Vấn đề mô phỏng',
+  account: 'Góp ý sản phẩm',
   other: 'Khác',
 };
 
@@ -317,7 +317,7 @@ export function mountTicketsView(options: MountTicketsViewOptions): () => void {
     anchorRect: { top: number; bottom: number; left: number; right: number };
   } | null = null;
 
-  document.title = 'Hòm thư hỗ trợ — UTT HSR';
+  document.title = 'Hộp thư';
 
   const renderAvatarVisual = (
     host: HTMLElement,
