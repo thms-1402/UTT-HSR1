@@ -1,6 +1,6 @@
 import type { ServerResponse } from 'node:http';
 import {
-  COOKIE_GOOGLE_SESSION,
+  COOKIE_OAUTH_SESSION,
   COOKIE_PKCE,
   COOKIE_SIGNUP,
   appendSetCookies,
@@ -9,12 +9,13 @@ import {
   parseCookies,
   sendJson,
   unsealPayload,
+  type OAuthProvider,
   type VercelRequestLike,
 } from '../_lib/authHelpers.js';
 
-interface GoogleSessionCookie {
+interface OAuthSessionCookie {
+  provider?: OAuthProvider;
   accessToken?: string;
-  googleAccessToken?: string;
   exp?: number;
 }
 
@@ -29,23 +30,30 @@ export default async function handler(
 
   try {
     const config = getServerConfig();
-    const cookies = parseCookies(req);
-    const sessionCookie = unsealPayload<GoogleSessionCookie>(
-      cookies[COOKIE_GOOGLE_SESSION],
-      config.cookieSecret
-    );
-    const signupCookie = unsealPayload<GoogleSessionCookie>(
-      cookies[COOKIE_SIGNUP],
-      config.cookieSecret
-    );
+    if (config.cookieSecret) {
+      const cookies = parseCookies(req);
+      const sessionCookie = unsealPayload<OAuthSessionCookie>(
+        cookies[COOKIE_OAUTH_SESSION],
+        config.cookieSecret
+      );
+      const signupCookie = unsealPayload<OAuthSessionCookie>(
+        cookies[COOKIE_SIGNUP],
+        config.cookieSecret
+      );
 
-    const tokenToRevoke = sessionCookie?.accessToken || signupCookie?.googleAccessToken;
-    if (tokenToRevoke) {
-      await fetch('https://oauth2.googleapis.com/revoke', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: new URLSearchParams({ token: tokenToRevoke }).toString(),
-      }).catch(() => undefined);
+      if (sessionCookie?.provider === 'google' && sessionCookie.accessToken) {
+        await fetch('https://oauth2.googleapis.com/revoke', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: new URLSearchParams({ token: sessionCookie.accessToken }).toString(),
+        }).catch(() => undefined);
+      } else if (signupCookie?.provider === 'google' && signupCookie.accessToken) {
+        await fetch('https://oauth2.googleapis.com/revoke', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: new URLSearchParams({ token: signupCookie.accessToken }).toString(),
+        }).catch(() => undefined);
+      }
     }
   } catch {
     // Best-effort revocation; always clear session cookies below
@@ -54,7 +62,7 @@ export default async function handler(
   appendSetCookies(res, [
     clearCookieHeader(req, COOKIE_PKCE),
     clearCookieHeader(req, COOKIE_SIGNUP),
-    clearCookieHeader(req, COOKIE_GOOGLE_SESSION),
+    clearCookieHeader(req, COOKIE_OAUTH_SESSION),
   ]);
 
   sendJson(res, 200, { ok: true });

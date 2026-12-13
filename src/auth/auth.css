@@ -274,6 +274,12 @@
   min-width: 136px;
 }
 
+.hsr-vauth-oauth-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
 .hsr-vauth-divider {
   display: flex;
   align-items: center;

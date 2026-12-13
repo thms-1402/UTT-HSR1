@@ -5,14 +5,16 @@ import {
   parseCookies,
   sendJson,
   unsealPayload,
+  type OAuthProvider,
   type VercelRequestLike,
 } from '../../_lib/authHelpers.js';
 
 interface PendingSignupPayload {
-  googleId: string;
-  googleEmail: string;
-  googleName: string;
-  googleAvatar: string;
+  provider: OAuthProvider;
+  providerId: string;
+  email: string;
+  name: string;
+  avatar: string;
   exp: number;
 }
 
@@ -27,6 +29,11 @@ export default async function handler(
 
   try {
     const config = getServerConfig();
+    if (!config.cookieSecret) {
+      sendJson(res, 200, { pending: false });
+      return;
+    }
+
     const cookies = parseCookies(req);
     const pending = unsealPayload<PendingSignupPayload>(
       cookies[COOKIE_SIGNUP],
@@ -41,9 +48,10 @@ export default async function handler(
     sendJson(res, 200, {
       pending: true,
       profile: {
-        googleName: pending.googleName,
-        googleEmail: pending.googleEmail,
-        googleAvatar: pending.googleAvatar,
+        provider: pending.provider === 'zalo' ? 'zalo' : 'google',
+        name: pending.name,
+        email: pending.email,
+        avatar: pending.avatar,
       },
     });
   } catch (err) {

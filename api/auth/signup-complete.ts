@@ -1,10 +1,11 @@
 import type { ServerResponse } from 'node:http';
 import {
-  COOKIE_GOOGLE_SESSION,
+  COOKIE_OAUTH_SESSION,
   COOKIE_SIGNUP,
   appendSetCookies,
+  assertCookieSecret,
   clearCookieHeader,
-  findUserByGoogleId,
+  findUserByProviderId,
   getServerConfig,
   getSupabaseAdmin,
   normalizePhoneNumber,
@@ -14,15 +15,17 @@ import {
   sendJson,
   serializeCookie,
   unsealPayload,
+  type OAuthProvider,
   type VercelRequestLike,
 } from '../_lib/authHelpers.js';
 
 interface PendingSignupPayload {
-  googleId: string;
-  googleEmail: string;
-  googleName: string;
-  googleAvatar: string;
-  googleAccessToken?: string;
+  provider: OAuthProvider;
+  providerId: string;
+  email: string;
+  name: string;
+  avatar: string;
+  accessToken?: string;
   exp: number;
 }
 
@@ -37,6 +40,8 @@ export default async function handler(
 
   try {
     const config = getServerConfig();
+    assertCookieSecret(config);
+
     const cookies = parseCookies(req);
     const pending = unsealPayload<PendingSignupPayload>(
       cookies[COOKIE_SIGNUP],
@@ -45,10 +50,14 @@ export default async function handler(
 
     if (!pending) {
       sendJson(res, 401, {
-        error: 'Phiên xác thực Google đã hết hạn hoặc chưa thực hiện. Vui lòng đăng ký lại bằng Google.',
+        error: 'Phiên xác thực OAuth đã hết hạn hoặc chưa thực hiện. Vui lòng đăng ký lại.',
       });
       return;
     }
+
+    const provider: OAuthProvider = pending.provider === 'zalo' ? 'zalo' : 'google';
+    const providerLabel = provider === 'google' ? 'Google' : 'Zalo';
+    const metaField = provider === 'google' ? 'google_id' : 'zalo_id';
 
     const body = await readJsonBody<{
       phone?: string;
@@ -81,12 +90,15 @@ export default async function handler(
 
     const supabaseAdmin = getSupabaseAdmin(config);
 
-    // Ensure Google ID is not already linked to another account
-    const existingByGoogle = await findUserByGoogleId(supabaseAdmin, pending.googleId);
-    if (existingByGoogle) {
+    const existingByProvider = await findUserByProviderId(
+      supabaseAdmin,
+      provider,
+      pending.providerId
+    );
+    if (existingByProvider) {
       appendSetCookies(res, [clearCookieHeader(req, COOKIE_SIGNUP)]);
       sendJson(res, 409, {
-        error: 'Tài khoản Google này đã được đăng ký trước đó. Vui lòng chuyển sang Đăng nhập.',
+        error: `Tài khoản ${providerLabel} này đã được đăng ký trước đó. Vui lòng chuyển sang Đăng nhập.`,
       });
       return;
     }
@@ -96,19 +108,19 @@ export default async function handler(
       password,
       email_confirm: true,
       app_metadata: {
-        provider: 'google',
-        providers: ['google', 'phone_password'],
-        google_id: pending.googleId,
-        google_email: pending.googleEmail,
+        provider,
+        providers: [provider, 'phone_password'],
+        [metaField]: pending.providerId,
+        ...(pending.email ? { google_email: pending.email } : {}),
         phone: phoneInfo.displayPhone,
         phone_canonical: phoneInfo.canonicalDigits,
       },
       user_metadata: {
         phone: phoneInfo.displayPhone,
-        google_id: pending.googleId,
-        google_email: pending.googleEmail,
-        full_name: pending.googleName,
-        avatar_url: pending.googleAvatar,
+        [metaField]: pending.providerId,
+        ...(pending.email ? { google_email: pending.email } : {}),
+        full_name: pending.name,
+        avatar_url: pending.avatar,
       },
     });
 
@@ -131,8 +143,9 @@ export default async function handler(
 
     const sessionMarker = sealPayload(
       {
-        googleId: pending.googleId,
-        accessToken: pending.googleAccessToken,
+        provider,
+        providerId: pending.providerId,
+        accessToken: pending.accessToken,
         exp: Date.now() + 7 * 24 * 60 * 60 * 1000,
       },
       config.cookieSecret
@@ -140,7 +153,7 @@ export default async function handler(
 
     appendSetCookies(res, [
       clearCookieHeader(req, COOKIE_SIGNUP),
-      serializeCookie(req, COOKIE_GOOGLE_SESSION, sessionMarker, 7 * 24 * 60 * 60),
+      serializeCookie(req, COOKIE_OAUTH_SESSION, sessionMarker, 7 * 24 * 60 * 60),
     ]);
 
     if (linkErr || !linkData?.properties?.hashed_token) {

@@ -2,9 +2,11 @@ import crypto from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createClient, type SupabaseClient, type User } from '@supabase/supabase-js';
 
-export const COOKIE_PKCE = 'hsr_google_pkce';
-export const COOKIE_SIGNUP = 'hsr_google_signup';
-export const COOKIE_GOOGLE_SESSION = 'hsr_google_session';
+export type OAuthProvider = 'google' | 'zalo';
+
+export const COOKIE_PKCE = 'hsr_oauth_pkce';
+export const COOKIE_SIGNUP = 'hsr_oauth_signup';
+export const COOKIE_OAUTH_SESSION = 'hsr_oauth_session';
 
 const PKCE_CHARSET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
 
@@ -15,6 +17,11 @@ export interface ServerAuthConfig {
   googleClientId: string;
   googleClientSecret: string;
   googleRedirectUri: string;
+  zaloAppId: string;
+  zaloAppSecret: string;
+  zaloRedirectUri: string;
+  zaloProfileRelayUrl: string;
+  zaloRelaySecret: string;
   cookieSecret: string;
 }
 
@@ -27,23 +34,25 @@ export function getServerConfig(): ServerAuthConfig {
     process.env.SUPABASE_PUBLISHABLE_KEY ||
     process.env.VITE_SUPABASE_PUBLISHABLE_KEY ||
     'sb_publishable_hPbo1vvA70pkMO2EnAupRw_52olD1aU';
-  const supabaseSecretKey = process.env.SUPABASE_SECRET_KEY || '';
+  const supabaseSecretKey = (process.env.SUPABASE_SECRET_KEY || '').trim();
+
   const googleClientId =
     process.env.GOOGLE_CLIENT_ID ||
     '526329828477-5fm1vec7dqmp4jl431dn5la3mvged91j.apps.googleusercontent.com';
-  const googleClientSecret = process.env.GOOGLE_CLIENT_SECRET || '';
+  const googleClientSecret = (process.env.GOOGLE_CLIENT_SECRET || '').trim();
   const googleRedirectUri =
     process.env.GOOGLE_REDIRECT_URI || 'https://utt-hsr1.vercel.app/auth/callback';
 
-  if (!supabaseSecretKey) {
-    throw new Error('Thiếu biến môi trường SUPABASE_SECRET_KEY trên máy chủ.');
-  }
-  if (!googleClientSecret) {
-    throw new Error('Thiếu biến môi trường GOOGLE_CLIENT_SECRET trên máy chủ.');
-  }
+  const zaloAppId = process.env.ZALO_APP_ID || '2981304568317939249';
+  const zaloAppSecret = (process.env.ZALO_APP_SECRET || '').trim();
+  const zaloRedirectUri =
+    process.env.ZALO_REDIRECT_URI || 'https://utt-hsr1.vercel.app/auth/callback';
+  const zaloProfileRelayUrl = (process.env.ZALO_PROFILE_RELAY_URL || '').trim();
+  const zaloRelaySecret = (process.env.ZALO_RELAY_SECRET || '').trim();
 
   const cookieSecret =
-    process.env.AUTH_COOKIE_SECRET || `${supabaseSecretKey}:${googleClientSecret}`;
+    process.env.AUTH_COOKIE_SECRET ||
+    `${supabaseSecretKey}:${googleClientSecret}:${zaloAppSecret}`;
 
   return {
     supabaseUrl,
@@ -52,11 +61,37 @@ export function getServerConfig(): ServerAuthConfig {
     googleClientId,
     googleClientSecret,
     googleRedirectUri,
+    zaloAppId,
+    zaloAppSecret,
+    zaloRedirectUri,
+    zaloProfileRelayUrl,
+    zaloRelaySecret,
     cookieSecret,
   };
 }
 
+export function assertCookieSecret(config: ServerAuthConfig): void {
+  if (!config.supabaseSecretKey && !process.env.AUTH_COOKIE_SECRET) {
+    throw new Error('Thiếu biến môi trường SUPABASE_SECRET_KEY trên máy chủ.');
+  }
+}
+
+export function assertProviderConfig(
+  config: ServerAuthConfig,
+  provider: OAuthProvider
+): void {
+  if (provider === 'google' && !config.googleClientSecret) {
+    throw new Error('Thiếu biến môi trường GOOGLE_CLIENT_SECRET trên máy chủ.');
+  }
+  if (provider === 'zalo' && !config.zaloAppSecret) {
+    throw new Error('Thiếu biến môi trường ZALO_APP_SECRET trên máy chủ.');
+  }
+}
+
 export function getSupabaseAdmin(config: ServerAuthConfig): SupabaseClient {
+  if (!config.supabaseSecretKey) {
+    throw new Error('Thiếu biến môi trường SUPABASE_SECRET_KEY trên máy chủ.');
+  }
   return createClient(config.supabaseUrl, config.supabaseSecretKey, {
     auth: {
       autoRefreshToken: false,
@@ -279,10 +314,12 @@ export function sendJson(res: ServerResponse, statusCode: number, body: unknown)
   res.end(JSON.stringify(body));
 }
 
-export async function findUserByGoogleId(
+export async function findUserByProviderId(
   adminClient: SupabaseClient,
-  googleId: string
+  provider: OAuthProvider,
+  providerId: string
 ): Promise<User | null> {
+  const metaField = provider === 'google' ? 'google_id' : 'zalo_id';
   let page = 1;
   const perPage = 1000;
   while (true) {
@@ -291,7 +328,7 @@ export async function findUserByGoogleId(
       throw new Error(`Lỗi truy vấn người dùng Supabase: ${error.message}`);
     }
     const users = data?.users || [];
-    const match = users.find((u) => String(u.app_metadata?.google_id ?? '') === googleId);
+    const match = users.find((u) => String(u.app_metadata?.[metaField] ?? '') === providerId);
     if (match) return match;
     if (users.length < perPage) return null;
     page += 1;

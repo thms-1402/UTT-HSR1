@@ -3,9 +3,9 @@ import react from '@vitejs/plugin-react';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 
 const API_ROUTE_MAP: Record<string, string> = {
-  '/google/start': '/api/auth/google/start.ts',
-  '/google/callback': '/api/auth/google/callback.ts',
-  '/google/pending': '/api/auth/google/pending.ts',
+  '/oauth/start': '/api/auth/oauth/start.ts',
+  '/oauth/callback': '/api/auth/oauth/callback.ts',
+  '/oauth/pending': '/api/auth/oauth/pending.ts',
   '/signup-complete': '/api/auth/signup-complete.ts',
   '/login-password': '/api/auth/login-password.ts',
   '/logout': '/api/auth/logout.ts',
