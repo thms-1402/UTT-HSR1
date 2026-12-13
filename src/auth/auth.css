@@ -316,7 +316,7 @@
   text-decoration: underline;
 }
 
-.hsr-vauth-zalo-card {
+.hsr-vauth-oauth-card {
   display: flex;
   align-items: center;
   gap: 12px;
@@ -327,7 +327,7 @@
   background: #fafafa;
 }
 
-.hsr-vauth-zalo-avatar {
+.hsr-vauth-oauth-avatar {
   width: 36px;
   height: 36px;
   border-radius: 50%;
@@ -337,12 +337,12 @@
   background: #eeeeee;
 }
 
-.hsr-vauth-zalo-meta {
+.hsr-vauth-oauth-meta {
   min-width: 0;
   flex: 1 1 auto;
 }
 
-.hsr-vauth-zalo-name {
+.hsr-vauth-oauth-name {
   font-size: 13.5px;
   font-weight: 600;
   color: #222222;
@@ -351,7 +351,7 @@
   text-overflow: ellipsis;
 }
 
-.hsr-vauth-zalo-badge {
+.hsr-vauth-oauth-badge {
   display: inline-flex;
   align-items: center;
   gap: 5px;

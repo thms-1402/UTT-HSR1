@@ -1,11 +1,11 @@
 import type { ServerResponse } from 'node:http';
 import {
+  COOKIE_GOOGLE_SESSION,
   COOKIE_PKCE,
   COOKIE_SIGNUP,
-  COOKIE_ZALO_SESSION,
   appendSetCookies,
   clearCookieHeader,
-  findUserByZaloId,
+  findUserByGoogleId,
   getServerConfig,
   getSupabaseAdmin,
   parseCookies,
@@ -25,26 +25,22 @@ interface PkceCookiePayload {
   exp: number;
 }
 
-interface ZaloTokenResponse {
+interface GoogleTokenResponse {
   access_token?: string;
-  refresh_token?: string;
-  expires_in?: string | number;
-  error?: number;
-  error_name?: string;
-  error_reason?: string;
+  id_token?: string;
+  expires_in?: number;
+  error?: string;
   error_description?: string;
 }
 
-interface ZaloProfileResponse {
-  id?: string;
+interface GoogleUserInfoResponse {
+  sub?: string;
   name?: string;
-  picture?: {
-    data?: {
-      url?: string;
-    };
-  };
-  error?: number;
-  message?: string;
+  email?: string;
+  email_verified?: boolean;
+  picture?: string;
+  error?: string;
+  error_description?: string;
 }
 
 export default async function handler(
@@ -63,7 +59,7 @@ export default async function handler(
     const state = typeof body.state === 'string' ? body.state.trim() : '';
 
     if (!code || !state) {
-      sendJson(res, 400, { error: 'Thiếu mã xác thực (code) hoặc tham số state từ Zalo.' });
+      sendJson(res, 400, { error: 'Thiếu mã xác thực (code) hoặc tham số state từ Google.' });
       return;
     }
 
@@ -75,101 +71,82 @@ export default async function handler(
 
     if (!pkce || !timingSafeEqualStr(pkce.state, state)) {
       sendJson(res, 400, {
-        error: 'Phiên xác thực Zalo không hợp lệ hoặc đã hết hạn. Vui lòng thử lại.',
+        error: 'Phiên xác thực Google không hợp lệ hoặc đã hết hạn. Vui lòng thử lại.',
       });
       return;
     }
 
-    // Exchange authorization code + PKCE code_verifier for Zalo User Access Token v4
+    // Exchange authorization code + PKCE code_verifier for Google OAuth 2.0 access token
     const tokenForm = new URLSearchParams({
-      app_id: config.zaloAppId,
       code,
+      client_id: config.googleClientId,
+      client_secret: config.googleClientSecret,
+      redirect_uri: config.googleRedirectUri,
       grant_type: 'authorization_code',
       code_verifier: pkce.codeVerifier,
     });
 
-    const tokenRes = await fetch('https://oauth.zaloapp.com/v4/access_token', {
+    const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/x-www-form-urlencoded',
-        secret_key: config.zaloAppSecret,
       },
       body: tokenForm.toString(),
     });
 
-    const tokenJson = (await tokenRes.json()) as ZaloTokenResponse;
+    const tokenJson = (await tokenRes.json()) as GoogleTokenResponse;
     if (!tokenRes.ok || !tokenJson.access_token) {
       const detail =
-        tokenJson.error_description ||
-        tokenJson.error_reason ||
-        tokenJson.error_name ||
-        'Zalo từ chối cấp access token.';
-      sendJson(res, 400, { error: `Xác thực Zalo thất bại: ${detail}` });
+        tokenJson.error_description || tokenJson.error || 'Google từ chối cấp access token.';
+      sendJson(res, 400, { error: `Xác thực Google thất bại: ${detail}` });
       return;
     }
 
-    // Retrieve basic Zalo user profile (id, name, picture), optionally via a Vietnam-hosted relay
-    const profileRes = config.zaloProfileRelayUrl
-      ? await fetch(config.zaloProfileRelayUrl, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            ...(config.zaloRelaySecret
-              ? { 'x-relay-secret': config.zaloRelaySecret }
-              : {}),
-          },
-          body: JSON.stringify({ access_token: tokenJson.access_token }),
-        })
-      : await fetch('https://graph.zalo.me/v2.0/me?fields=id,name,picture', {
-          method: 'GET',
-          headers: {
-            access_token: tokenJson.access_token,
-          },
-        });
+    // Retrieve verified Google user profile via OpenID Connect UserInfo endpoint
+    const profileRes = await fetch('https://openidconnect.googleapis.com/v1/userinfo', {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${tokenJson.access_token}`,
+      },
+    });
 
-    const rawProfileText = await profileRes.text();
-    let profileJson: ZaloProfileResponse;
-    try {
-      profileJson = JSON.parse(rawProfileText) as ZaloProfileResponse;
-    } catch {
-      sendJson(res, 502, {
-        error: `Phản hồi không hợp lệ từ dịch vụ lấy thông tin Zalo (HTTP ${profileRes.status}).`,
-      });
-      return;
-    }
-
-    if (!profileRes.ok || !profileJson.id || (profileJson.error && profileJson.error !== 0)) {
+    const profileJson = (await profileRes.json()) as GoogleUserInfoResponse;
+    if (!profileRes.ok || !profileJson.sub) {
+      const detail =
+        profileJson.error_description || profileJson.error || 'Lỗi không xác định';
       sendJson(res, 400, {
-        error: `Không lấy được thông tin tài khoản Zalo: ${profileJson.message || 'Lỗi không xác định'}`,
+        error: `Không lấy được thông tin tài khoản Google: ${detail}`,
       });
       return;
     }
 
-    const zaloId = String(profileJson.id);
-    const zaloName = profileJson.name || 'Người dùng Zalo';
-    const zaloAvatar = profileJson.picture?.data?.url || '';
+    const googleId = String(profileJson.sub);
+    const googleEmail = profileJson.email || '';
+    const googleName = profileJson.name || googleEmail || 'Người dùng Google';
+    const googleAvatar = profileJson.picture || '';
 
     const supabaseAdmin = getSupabaseAdmin(config);
-    const existingUser = await findUserByZaloId(supabaseAdmin, zaloId);
+    const existingUser = await findUserByGoogleId(supabaseAdmin, googleId);
 
     if (pkce.intent === 'signin') {
       if (!existingUser || !existingUser.email) {
-        // Enforce requirement: Do not let people log in through Zalo if they do not have an account
+        // Enforce requirement: Do not let people log in through Google if they do not have an account
         sendJson(res, 404, {
           status: 'no_account',
           error:
-            'Tài khoản Zalo này chưa được đăng ký. Hệ thống không cho phép đăng nhập bằng Zalo khi chưa tạo tài khoản.',
+            'Tài khoản Google này chưa được đăng ký. Hệ thống không cho phép đăng nhập bằng Google khi chưa tạo tài khoản.',
         });
         return;
       }
 
-      // Sync latest Zalo profile display details while preserving existing phone & password
+      // Sync latest Google profile display details while preserving existing phone & password
       await supabaseAdmin.auth.admin.updateUserById(existingUser.id, {
         user_metadata: {
           ...(existingUser.user_metadata || {}),
-          full_name: zaloName,
-          avatar_url: zaloAvatar,
-          zalo_id: zaloId,
+          full_name: googleName,
+          avatar_url: googleAvatar,
+          google_id: googleId,
+          google_email: googleEmail,
         },
       });
 
@@ -186,11 +163,15 @@ export default async function handler(
       }
 
       const sessionMarker = sealPayload(
-        { zaloId, exp: Date.now() + 7 * 24 * 60 * 60 * 1000 },
+        {
+          googleId,
+          accessToken: tokenJson.access_token,
+          exp: Date.now() + 7 * 24 * 60 * 60 * 1000,
+        },
         config.cookieSecret
       );
       appendSetCookies(res, [
-        serializeCookie(req, COOKIE_ZALO_SESSION, sessionMarker, 7 * 24 * 60 * 60),
+        serializeCookie(req, COOKIE_GOOGLE_SESSION, sessionMarker, 7 * 24 * 60 * 60),
       ]);
 
       sendJson(res, 200, {
@@ -206,7 +187,7 @@ export default async function handler(
       sendJson(res, 409, {
         status: 'already_registered',
         error:
-          'Tài khoản Zalo này đã được đăng ký trước đó. Vui lòng chuyển sang mục Đăng nhập.',
+          'Tài khoản Google này đã được đăng ký trước đó. Vui lòng chuyển sang mục Đăng nhập.',
       });
       return;
     }
@@ -214,9 +195,11 @@ export default async function handler(
     // Direct first-time sign-up users to create their phone username & password
     const pendingSignup = sealPayload(
       {
-        zaloId,
-        zaloName,
-        zaloAvatar,
+        googleId,
+        googleEmail,
+        googleName,
+        googleAvatar,
+        googleAccessToken: tokenJson.access_token,
         exp: Date.now() + 15 * 60 * 1000,
       },
       config.cookieSecret
@@ -227,12 +210,13 @@ export default async function handler(
     sendJson(res, 200, {
       status: 'needs_password',
       profile: {
-        zaloName,
-        zaloAvatar,
+        googleName,
+        googleEmail,
+        googleAvatar,
       },
     });
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Lỗi xử lý xác thực Zalo.';
+    const message = err instanceof Error ? err.message : 'Lỗi xử lý xác thực Google.';
     sendJson(res, 500, { error: message });
   }
 }

@@ -9,9 +9,10 @@ import {
 } from '../../_lib/authHelpers.js';
 
 interface PendingSignupPayload {
-  zaloId: string;
-  zaloName: string;
-  zaloAvatar: string;
+  googleId: string;
+  googleEmail: string;
+  googleName: string;
+  googleAvatar: string;
   exp: number;
 }
 
@@ -40,8 +41,9 @@ export default async function handler(
     sendJson(res, 200, {
       pending: true,
       profile: {
-        zaloName: pending.zaloName,
-        zaloAvatar: pending.zaloAvatar,
+        googleName: pending.googleName,
+        googleEmail: pending.googleEmail,
+        googleAvatar: pending.googleAvatar,
       },
     });
   } catch (err) {

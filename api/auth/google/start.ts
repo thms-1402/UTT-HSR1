@@ -1,3 +1,4 @@
+import type { ServerResponse } from 'node:http';
 import {
   COOKIE_PKCE,
   appendSetCookies,
@@ -9,7 +10,6 @@ import {
   serializeCookie,
   type VercelRequestLike,
 } from '../../_lib/authHelpers.js';
-import type { ServerResponse } from 'node:http';
 
 export default async function handler(
   req: VercelRequestLike,
@@ -39,16 +39,20 @@ export default async function handler(
     appendSetCookies(res, [serializeCookie(req, COOKIE_PKCE, sealed, 600)]);
 
     const params = new URLSearchParams({
-      app_id: config.zaloAppId,
-      redirect_uri: config.zaloRedirectUri,
+      client_id: config.googleClientId,
+      redirect_uri: config.googleRedirectUri,
+      response_type: 'code',
+      scope: 'openid email profile',
       code_challenge: codeChallenge,
+      code_challenge_method: 'S256',
       state,
+      prompt: 'select_account',
     });
 
-    const url = `https://oauth.zaloapp.com/v4/permission?${params.toString()}`;
+    const url = `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`;
     sendJson(res, 200, { url, intent });
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Không thể khởi tạo đăng nhập Zalo.';
+    const message = err instanceof Error ? err.message : 'Không thể khởi tạo đăng nhập Google.';
     sendJson(res, 500, { error: message });
   }
 }

@@ -3,9 +3,9 @@ import react from '@vitejs/plugin-react';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 
 const API_ROUTE_MAP: Record<string, string> = {
-  '/zalo/start': '/api/auth/zalo/start.ts',
-  '/zalo/callback': '/api/auth/zalo/callback.ts',
-  '/zalo/pending': '/api/auth/zalo/pending.ts',
+  '/google/start': '/api/auth/google/start.ts',
+  '/google/callback': '/api/auth/google/callback.ts',
+  '/google/pending': '/api/auth/google/pending.ts',
   '/signup-complete': '/api/auth/signup-complete.ts',
   '/login-password': '/api/auth/login-password.ts',
   '/logout': '/api/auth/logout.ts',

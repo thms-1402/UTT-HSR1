@@ -2,9 +2,9 @@ import crypto from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createClient, type SupabaseClient, type User } from '@supabase/supabase-js';
 
-export const COOKIE_PKCE = 'hsr_zalo_pkce';
-export const COOKIE_SIGNUP = 'hsr_zalo_signup';
-export const COOKIE_ZALO_SESSION = 'hsr_zalo_session';
+export const COOKIE_PKCE = 'hsr_google_pkce';
+export const COOKIE_SIGNUP = 'hsr_google_signup';
+export const COOKIE_GOOGLE_SESSION = 'hsr_google_session';
 
 const PKCE_CHARSET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
 
@@ -12,11 +12,9 @@ export interface ServerAuthConfig {
   supabaseUrl: string;
   supabasePublishableKey: string;
   supabaseSecretKey: string;
-  zaloAppId: string;
-  zaloAppSecret: string;
-  zaloRedirectUri: string;
-  zaloProfileRelayUrl: string;
-  zaloRelaySecret: string;
+  googleClientId: string;
+  googleClientSecret: string;
+  googleRedirectUri: string;
   cookieSecret: string;
 }
 
@@ -30,32 +28,30 @@ export function getServerConfig(): ServerAuthConfig {
     process.env.VITE_SUPABASE_PUBLISHABLE_KEY ||
     'sb_publishable_hPbo1vvA70pkMO2EnAupRw_52olD1aU';
   const supabaseSecretKey = process.env.SUPABASE_SECRET_KEY || '';
-  const zaloAppId = process.env.ZALO_APP_ID || '2981304568317939249';
-  const zaloAppSecret = process.env.ZALO_APP_SECRET || '';
-  const zaloRedirectUri =
-    process.env.ZALO_REDIRECT_URI || 'https://utt-hsr1.vercel.app/auth/callback';
-  const zaloProfileRelayUrl = (process.env.ZALO_PROFILE_RELAY_URL || '').trim();
-  const zaloRelaySecret = (process.env.ZALO_RELAY_SECRET || '').trim();
+  const googleClientId =
+    process.env.GOOGLE_CLIENT_ID ||
+    '526329828477-5fm1vec7dqmp4jl431dn5la3mvged91j.apps.googleusercontent.com';
+  const googleClientSecret = process.env.GOOGLE_CLIENT_SECRET || '';
+  const googleRedirectUri =
+    process.env.GOOGLE_REDIRECT_URI || 'https://utt-hsr1.vercel.app/auth/callback';
 
   if (!supabaseSecretKey) {
     throw new Error('Thiếu biến môi trường SUPABASE_SECRET_KEY trên máy chủ.');
   }
-  if (!zaloAppSecret) {
-    throw new Error('Thiếu biến môi trường ZALO_APP_SECRET trên máy chủ.');
+  if (!googleClientSecret) {
+    throw new Error('Thiếu biến môi trường GOOGLE_CLIENT_SECRET trên máy chủ.');
   }
 
   const cookieSecret =
-    process.env.AUTH_COOKIE_SECRET || `${supabaseSecretKey}:${zaloAppSecret}`;
+    process.env.AUTH_COOKIE_SECRET || `${supabaseSecretKey}:${googleClientSecret}`;
 
   return {
     supabaseUrl,
     supabasePublishableKey,
     supabaseSecretKey,
-    zaloAppId,
-    zaloAppSecret,
-    zaloRedirectUri,
-    zaloProfileRelayUrl,
-    zaloRelaySecret,
+    googleClientId,
+    googleClientSecret,
+    googleRedirectUri,
     cookieSecret,
   };
 }
@@ -134,7 +130,7 @@ export function normalizePhoneNumber(rawInput: string): NormalizedPhone {
   };
 }
 
-/** Generates a 43-char [A-Za-z0-9] PKCE verifier and SHA-256 base64url challenge per Zalo v4 docs. */
+/** Generates a 43-char [A-Za-z0-9] PKCE verifier, SHA-256 base64url challenge, and CSRF state. */
 export function generatePkcePair(): {
   codeVerifier: string;
   codeChallenge: string;
@@ -283,9 +279,9 @@ export function sendJson(res: ServerResponse, statusCode: number, body: unknown)
   res.end(JSON.stringify(body));
 }
 
-export async function findUserByZaloId(
+export async function findUserByGoogleId(
   adminClient: SupabaseClient,
-  zaloId: string
+  googleId: string
 ): Promise<User | null> {
   let page = 1;
   const perPage = 1000;
@@ -295,7 +291,7 @@ export async function findUserByZaloId(
       throw new Error(`Lỗi truy vấn người dùng Supabase: ${error.message}`);
     }
     const users = data?.users || [];
-    const match = users.find((u) => String(u.app_metadata?.zalo_id ?? '') === zaloId);
+    const match = users.find((u) => String(u.app_metadata?.google_id ?? '') === googleId);
     if (match) return match;
     if (users.length < perPage) return null;
     page += 1;

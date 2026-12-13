@@ -1,10 +1,10 @@
 import type { ServerResponse } from 'node:http';
 import {
+  COOKIE_GOOGLE_SESSION,
   COOKIE_SIGNUP,
-  COOKIE_ZALO_SESSION,
   appendSetCookies,
   clearCookieHeader,
-  findUserByZaloId,
+  findUserByGoogleId,
   getServerConfig,
   getSupabaseAdmin,
   normalizePhoneNumber,
@@ -18,9 +18,11 @@ import {
 } from '../_lib/authHelpers.js';
 
 interface PendingSignupPayload {
-  zaloId: string;
-  zaloName: string;
-  zaloAvatar: string;
+  googleId: string;
+  googleEmail: string;
+  googleName: string;
+  googleAvatar: string;
+  googleAccessToken?: string;
   exp: number;
 }
 
@@ -43,7 +45,7 @@ export default async function handler(
 
     if (!pending) {
       sendJson(res, 401, {
-        error: 'Phiên xác thực Zalo đã hết hạn hoặc chưa thực hiện. Vui lòng đăng ký lại bằng Zalo.',
+        error: 'Phiên xác thực Google đã hết hạn hoặc chưa thực hiện. Vui lòng đăng ký lại bằng Google.',
       });
       return;
     }
@@ -79,12 +81,12 @@ export default async function handler(
 
     const supabaseAdmin = getSupabaseAdmin(config);
 
-    // Ensure Zalo ID is not already linked to another account
-    const existingByZalo = await findUserByZaloId(supabaseAdmin, pending.zaloId);
-    if (existingByZalo) {
+    // Ensure Google ID is not already linked to another account
+    const existingByGoogle = await findUserByGoogleId(supabaseAdmin, pending.googleId);
+    if (existingByGoogle) {
       appendSetCookies(res, [clearCookieHeader(req, COOKIE_SIGNUP)]);
       sendJson(res, 409, {
-        error: 'Tài khoản Zalo này đã được đăng ký trước đó. Vui lòng chuyển sang Đăng nhập.',
+        error: 'Tài khoản Google này đã được đăng ký trước đó. Vui lòng chuyển sang Đăng nhập.',
       });
       return;
     }
@@ -94,17 +96,19 @@ export default async function handler(
       password,
       email_confirm: true,
       app_metadata: {
-        provider: 'zalo',
-        providers: ['zalo', 'phone_password'],
-        zalo_id: pending.zaloId,
+        provider: 'google',
+        providers: ['google', 'phone_password'],
+        google_id: pending.googleId,
+        google_email: pending.googleEmail,
         phone: phoneInfo.displayPhone,
         phone_canonical: phoneInfo.canonicalDigits,
       },
       user_metadata: {
         phone: phoneInfo.displayPhone,
-        zalo_id: pending.zaloId,
-        full_name: pending.zaloName,
-        avatar_url: pending.zaloAvatar,
+        google_id: pending.googleId,
+        google_email: pending.googleEmail,
+        full_name: pending.googleName,
+        avatar_url: pending.googleAvatar,
       },
     });
 
@@ -126,13 +130,17 @@ export default async function handler(
     });
 
     const sessionMarker = sealPayload(
-      { zaloId: pending.zaloId, exp: Date.now() + 7 * 24 * 60 * 60 * 1000 },
+      {
+        googleId: pending.googleId,
+        accessToken: pending.googleAccessToken,
+        exp: Date.now() + 7 * 24 * 60 * 60 * 1000,
+      },
       config.cookieSecret
     );
 
     appendSetCookies(res, [
       clearCookieHeader(req, COOKIE_SIGNUP),
-      serializeCookie(req, COOKIE_ZALO_SESSION, sessionMarker, 7 * 24 * 60 * 60),
+      serializeCookie(req, COOKIE_GOOGLE_SESSION, sessionMarker, 7 * 24 * 60 * 60),
     ]);
 
     if (linkErr || !linkData?.properties?.hashed_token) {

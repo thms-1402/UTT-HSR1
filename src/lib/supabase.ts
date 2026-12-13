@@ -20,7 +20,8 @@ export interface AuthenticatedUserProfile {
   phone: string;
   fullName: string;
   avatarUrl: string;
-  zaloId: string;
+  googleId: string;
+  googleEmail: string;
 }
 
 export function extractUserProfile(user: User): AuthenticatedUserProfile {
@@ -28,16 +29,18 @@ export function extractUserProfile(user: User): AuthenticatedUserProfile {
   const appMeta = (user.app_metadata || {}) as Record<string, unknown>;
 
   const phone = String(userMeta.phone || appMeta.phone || '');
-  const fullName = String(userMeta.full_name || phone || 'Tài khoản');
+  const googleEmail = String(userMeta.google_email || appMeta.google_email || '');
+  const fullName = String(userMeta.full_name || googleEmail || phone || 'Tài khoản');
   const avatarUrl = String(userMeta.avatar_url || '');
-  const zaloId = String(userMeta.zalo_id || appMeta.zalo_id || '');
+  const googleId = String(userMeta.google_id || appMeta.google_id || '');
 
   return {
     id: user.id,
     phone,
     fullName,
     avatarUrl,
-    zaloId,
+    googleId,
+    googleEmail,
   };
 }
 
@@ -82,7 +85,7 @@ export async function setSupabaseSessionTokens(
   }
 }
 
-/** Signs out of both Supabase session and server-side Zalo OAuth session cookies. */
+/** Signs out of both Supabase session and server-side Google OAuth session cookies. */
 export async function signOutAll(): Promise<void> {
   await Promise.allSettled([
     fetch('/api/auth/logout', {

@@ -7,9 +7,9 @@ import {
   ExclamationCircleFilled,
   EyeFilled,
   EyeInvisibleFilled,
+  GoogleCircleFilled,
   InfoCircleFilled,
   LockFilled,
-  MessageFilled,
   PhoneFilled,
   SafetyCertificateFilled,
 } from '@ant-design/icons';
@@ -28,7 +28,7 @@ export interface MountAuthViewOptions {
 }
 
 type AuthTab = 'signin' | 'signup';
-type SignupStep = 'zalo' | 'create-password';
+type SignupStep = 'google' | 'create-password';
 type NoticeKind = 'info' | 'warning' | 'error' | 'success';
 
 interface NoticeState {
@@ -38,15 +38,16 @@ interface NoticeState {
   onAction?: () => void;
 }
 
-interface PendingZaloProfile {
-  zaloName: string;
-  zaloAvatar: string;
+interface PendingGoogleProfile {
+  googleName: string;
+  googleEmail: string;
+  googleAvatar: string;
 }
 
 interface CallbackResult {
   status?: 'authenticated' | 'needs_password' | 'no_account' | 'already_registered';
   tokenHash?: string;
-  profile?: PendingZaloProfile;
+  profile?: PendingGoogleProfile;
   error?: string;
 }
 
@@ -59,7 +60,7 @@ async function callCallbackOnce(code: string, state: string): Promise<CallbackRe
     return existing;
   }
 
-  const requestPromise = fetch('/api/auth/zalo/callback', {
+  const requestPromise = fetch('/api/auth/google/callback', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     credentials: 'same-origin',
@@ -68,7 +69,7 @@ async function callCallbackOnce(code: string, state: string): Promise<CallbackRe
     .then(async (res) => {
       const data = (await res.json().catch(() => ({}))) as CallbackResult;
       if (!res.ok && !data.error) {
-        data.error = 'Không thể hoàn tất xác thực Zalo.';
+        data.error = 'Không thể hoàn tất xác thực Google.';
       }
       return data;
     })
@@ -127,7 +128,7 @@ export function mountAuthView(options: MountAuthViewOptions): () => void {
       info: React.createElement(InfoCircleFilled),
       eye: React.createElement(EyeFilled),
       eyeOff: React.createElement(EyeInvisibleFilled),
-      message: React.createElement(MessageFilled),
+      google: React.createElement(GoogleCircleFilled),
     };
     const iconEl = iconMap[iconName];
     if (iconEl) {
@@ -138,10 +139,10 @@ export function mountAuthView(options: MountAuthViewOptions): () => void {
   const search = new URLSearchParams(window.location.search);
   let activeTab: AuthTab = search.get('tab') === 'signup' ? 'signup' : 'signin';
   let signupStep: SignupStep =
-    search.get('step') === 'create-password' ? 'create-password' : 'zalo';
-  let pendingProfile: PendingZaloProfile | null = null;
+    search.get('step') === 'create-password' ? 'create-password' : 'google';
+  let pendingProfile: PendingGoogleProfile | null = null;
   let notice: NoticeState | null = null;
-  let loadingAction: 'none' | 'password' | 'zalo' | 'signup-complete' | 'callback' =
+  let loadingAction: 'none' | 'password' | 'google' | 'signup-complete' | 'callback' =
     mode === 'callback' ? 'callback' : 'none';
 
   // Read initial redirect notice if navigated from callback
@@ -151,7 +152,7 @@ export function mountAuthView(options: MountAuthViewOptions): () => void {
     if (queryError === 'no_account') {
       notice = {
         kind: 'error',
-        text: 'Tài khoản Zalo này chưa được đăng ký. Hệ thống không cho phép đăng nhập bằng Zalo khi chưa có tài khoản.',
+        text: 'Tài khoản Google này chưa được đăng ký. Hệ thống không cho phép đăng nhập bằng Google khi chưa có tài khoản.',
         actionLabel: 'Chuyển sang Đăng ký',
         onAction: () => {
           void switchTab('signup');
@@ -160,12 +161,12 @@ export function mountAuthView(options: MountAuthViewOptions): () => void {
     } else if (queryError === 'expired') {
       notice = {
         kind: 'warning',
-        text: 'Phiên xác thực Zalo đã hết hạn. Vui lòng thực hiện lại.',
+        text: 'Phiên xác thực Google đã hết hạn. Vui lòng thực hiện lại.',
       };
     } else if (queryNotice === 'already_registered') {
       notice = {
         kind: 'info',
-        text: 'Tài khoản Zalo này đã được đăng ký trước đó. Vui lòng đăng nhập bên dưới.',
+        text: 'Tài khoản Google này đã được đăng ký trước đó. Vui lòng đăng nhập bên dưới.',
       };
     }
   }
@@ -187,13 +188,13 @@ export function mountAuthView(options: MountAuthViewOptions): () => void {
 
   const checkPendingSignup = async (silent = false) => {
     try {
-      const res = await fetch('/api/auth/zalo/pending', {
+      const res = await fetch('/api/auth/google/pending', {
         method: 'GET',
         credentials: 'same-origin',
       });
       const data = (await res.json()) as {
         pending?: boolean;
-        profile?: PendingZaloProfile;
+        profile?: PendingGoogleProfile;
       };
       if (destroyed) return;
       if (data.pending && data.profile) {
@@ -204,15 +205,15 @@ export function mountAuthView(options: MountAuthViewOptions): () => void {
         if (signupStep === 'create-password' && !silent) {
           notice = {
             kind: 'warning',
-            text: 'Phiên xác thực Zalo đã hết hạn. Vui lòng xác thực lại với Zalo để tiếp tục đăng ký.',
+            text: 'Phiên xác thực Google đã hết hạn. Vui lòng xác thực lại với Google để tiếp tục đăng ký.',
           };
         }
-        signupStep = 'zalo';
+        signupStep = 'google';
       }
       render();
     } catch {
       if (!destroyed && !silent) {
-        signupStep = 'zalo';
+        signupStep = 'google';
         render();
       }
     }
@@ -231,14 +232,14 @@ export function mountAuthView(options: MountAuthViewOptions): () => void {
     }
   };
 
-  const startZaloOAuth = async (intent: 'signin' | 'signup') => {
+  const startGoogleOAuth = async (intent: 'signin' | 'signup') => {
     if (loadingAction !== 'none') return;
-    loadingAction = 'zalo';
+    loadingAction = 'google';
     notice = null;
     render();
 
     try {
-      const res = await fetch('/api/auth/zalo/start', {
+      const res = await fetch('/api/auth/google/start', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'same-origin',
@@ -246,7 +247,7 @@ export function mountAuthView(options: MountAuthViewOptions): () => void {
       });
       const data = (await res.json()) as { url?: string; error?: string };
       if (!res.ok || !data.url) {
-        throw new Error(data.error || 'Không thể khởi tạo liên kết Zalo OAuth.');
+        throw new Error(data.error || 'Không thể khởi tạo liên kết Google OAuth.');
       }
       window.location.assign(data.url);
     } catch (err) {
@@ -254,7 +255,7 @@ export function mountAuthView(options: MountAuthViewOptions): () => void {
       loadingAction = 'none';
       notice = {
         kind: 'error',
-        text: err instanceof Error ? err.message : 'Không thể kết nối Zalo OAuth.',
+        text: err instanceof Error ? err.message : 'Không thể kết nối Google OAuth.',
       };
       render();
     }
@@ -523,77 +524,80 @@ export function mountAuthView(options: MountAuthViewOptions): () => void {
     divider.appendChild(el('span', undefined, 'hoặc'));
     panel.appendChild(divider);
 
-    const zaloBtn = el('button', 'hsr-vauth-btn');
-    zaloBtn.type = 'button';
-    zaloBtn.disabled = isBusy;
-    if (loadingAction === 'zalo') {
+    const googleBtn = el('button', 'hsr-vauth-btn');
+    googleBtn.type = 'button';
+    googleBtn.disabled = isBusy;
+    if (loadingAction === 'google') {
       const spinSlot = el('span');
       mountSpin(spinSlot, 'small');
-      zaloBtn.appendChild(spinSlot);
-      zaloBtn.appendChild(el('span', undefined, 'Đang chuyển tới Zalo...'));
+      googleBtn.appendChild(spinSlot);
+      googleBtn.appendChild(el('span', undefined, 'Đang chuyển tới Google...'));
     } else {
       const iconSlot = el('span');
-      mountFilledIcon(iconSlot, 'message');
-      zaloBtn.appendChild(iconSlot);
-      zaloBtn.appendChild(el('span', undefined, 'Đăng nhập bằng Zalo'));
+      mountFilledIcon(iconSlot, 'google');
+      googleBtn.appendChild(iconSlot);
+      googleBtn.appendChild(el('span', undefined, 'Đăng nhập bằng Google'));
     }
-    zaloBtn.addEventListener('click', () => {
-      void startZaloOAuth('signin');
+    googleBtn.addEventListener('click', () => {
+      void startGoogleOAuth('signin');
     });
-    panel.appendChild(zaloBtn);
+    panel.appendChild(googleBtn);
   };
 
-  const renderSignUpZaloStep = (panel: HTMLElement) => {
+  const renderSignUpGoogleStep = (panel: HTMLElement) => {
     const isBusy = loadingAction !== 'none';
 
     const stepsBox = el('div', 'hsr-vauth-steps');
     const ol = el('ol');
-    ol.appendChild(el('li', undefined, 'Xác thực danh tính qua Zalo OAuth.'));
+    ol.appendChild(el('li', undefined, 'Xác thực danh tính qua Google OAuth.'));
     ol.appendChild(el('li', undefined, 'Nhập số điện thoại (tên đăng nhập) và tạo mật khẩu mới.'));
     stepsBox.appendChild(ol);
     panel.appendChild(stepsBox);
 
-    const zaloBtn = el('button', 'hsr-vauth-btn');
-    zaloBtn.type = 'button';
-    zaloBtn.disabled = isBusy;
-    if (loadingAction === 'zalo') {
+    const googleBtn = el('button', 'hsr-vauth-btn');
+    googleBtn.type = 'button';
+    googleBtn.disabled = isBusy;
+    if (loadingAction === 'google') {
       const spinSlot = el('span');
       mountSpin(spinSlot, 'small');
-      zaloBtn.appendChild(spinSlot);
-      zaloBtn.appendChild(el('span', undefined, 'Đang chuyển tới Zalo...'));
+      googleBtn.appendChild(spinSlot);
+      googleBtn.appendChild(el('span', undefined, 'Đang chuyển tới Google...'));
     } else {
       const iconSlot = el('span');
-      mountFilledIcon(iconSlot, 'message');
-      zaloBtn.appendChild(iconSlot);
-      zaloBtn.appendChild(el('span', undefined, 'Tiếp tục với Zalo'));
+      mountFilledIcon(iconSlot, 'google');
+      googleBtn.appendChild(iconSlot);
+      googleBtn.appendChild(el('span', undefined, 'Tiếp tục với Google'));
     }
-    zaloBtn.addEventListener('click', () => {
-      void startZaloOAuth('signup');
+    googleBtn.addEventListener('click', () => {
+      void startGoogleOAuth('signup');
     });
-    panel.appendChild(zaloBtn);
+    panel.appendChild(googleBtn);
   };
 
   const renderCreatePasswordStep = (panel: HTMLElement) => {
     const isBusy = loadingAction !== 'none';
 
     if (pendingProfile) {
-      const zaloCard = el('div', 'hsr-vauth-zalo-card');
-      if (pendingProfile.zaloAvatar) {
-        const avatar = el('img', 'hsr-vauth-zalo-avatar');
-        avatar.src = pendingProfile.zaloAvatar;
-        avatar.alt = pendingProfile.zaloName;
-        zaloCard.appendChild(avatar);
+      const oauthCard = el('div', 'hsr-vauth-oauth-card');
+      if (pendingProfile.googleAvatar) {
+        const avatar = el('img', 'hsr-vauth-oauth-avatar');
+        avatar.src = pendingProfile.googleAvatar;
+        avatar.alt = pendingProfile.googleName;
+        oauthCard.appendChild(avatar);
       }
-      const meta = el('div', 'hsr-vauth-zalo-meta');
-      meta.appendChild(el('div', 'hsr-vauth-zalo-name', pendingProfile.zaloName));
-      const badge = el('div', 'hsr-vauth-zalo-badge');
+      const meta = el('div', 'hsr-vauth-oauth-meta');
+      const displayLabel = pendingProfile.googleEmail
+        ? `${pendingProfile.googleName} (${pendingProfile.googleEmail})`
+        : pendingProfile.googleName;
+      meta.appendChild(el('div', 'hsr-vauth-oauth-name', displayLabel));
+      const badge = el('div', 'hsr-vauth-oauth-badge');
       const checkSlot = el('span');
       mountFilledIcon(checkSlot, 'check');
       badge.appendChild(checkSlot);
-      badge.appendChild(el('span', undefined, 'Đã xác thực Zalo'));
+      badge.appendChild(el('span', undefined, 'Đã xác thực Google'));
       meta.appendChild(badge);
-      zaloCard.appendChild(meta);
-      panel.appendChild(zaloCard);
+      oauthCard.appendChild(meta);
+      panel.appendChild(oauthCard);
     }
 
     const form = el('form', 'hsr-vauth-form');
@@ -707,7 +711,6 @@ export function mountAuthView(options: MountAuthViewOptions): () => void {
           return;
         }
 
-        // Fallback if tokenHash wasn't returned: send user to sign-in tab with success message
         loadingAction = 'none';
         activeTab = 'signin';
         phoneSignInVal = data.phone || phoneSignUpVal;
@@ -731,16 +734,16 @@ export function mountAuthView(options: MountAuthViewOptions): () => void {
     panel.appendChild(form);
 
     const hint = el('p', 'hsr-vauth-hint');
-    const resetLink = el('button', 'hsr-vauth-link-btn', 'Hủy và dùng tài khoản Zalo khác');
+    const resetLink = el('button', 'hsr-vauth-link-btn', 'Hủy và dùng tài khoản Google khác');
     resetLink.type = 'button';
     resetLink.disabled = isBusy;
     resetLink.addEventListener('click', async () => {
       await signOutAll();
       if (destroyed) return;
       pendingProfile = null;
-      signupStep = 'zalo';
+      signupStep = 'google';
       notice = null;
-      updateAuthUrl('signup', 'zalo');
+      updateAuthUrl('signup', 'google');
       render();
     });
     hint.appendChild(resetLink);
@@ -748,14 +751,8 @@ export function mountAuthView(options: MountAuthViewOptions): () => void {
   };
 
   const renderCallbackView = (main: HTMLElement) => {
-    const title = el('h1', 'hsr-vauth-title', 'Xác thực Zalo');
-    const subtitle = el(
-      'p',
-      'hsr-vauth-subtitle',
-      'Mô hình Cảnh báo An toàn Chạy tàu Đường sắt Tốc độ cao'
-    );
+    const title = el('h1', 'hsr-vauth-title', 'Xác thực Google');
     main.appendChild(title);
-    main.appendChild(subtitle);
 
     const panel = el('div', 'hsr-vauth-panel');
     if (notice) {
@@ -782,7 +779,7 @@ export function mountAuthView(options: MountAuthViewOptions): () => void {
       mountSpin(spinSlot, 'large');
       box.appendChild(spinSlot);
       box.appendChild(
-        el('p', 'hsr-vauth-hint', 'Đang kiểm tra tài khoản Zalo và đồng bộ với Supabase...')
+        el('p', 'hsr-vauth-hint', 'Đang kiểm tra tài khoản Google và đồng bộ với Supabase...')
       );
       panel.appendChild(box);
     }
@@ -800,7 +797,7 @@ export function mountAuthView(options: MountAuthViewOptions): () => void {
 
     const main = el('main', 'hsr-vauth-main');
     if (isCallback) {
-      document.title = 'Xác thực Zalo — UTT HSR';
+      document.title = 'Xác thực Google — UTT HSR';
       renderCallbackView(main);
     } else {
       const isCreatePassword = activeTab === 'signup' && signupStep === 'create-password';
@@ -834,7 +831,7 @@ export function mountAuthView(options: MountAuthViewOptions): () => void {
       } else if (signupStep === 'create-password') {
         renderCreatePasswordStep(panel);
       } else {
-        renderSignUpZaloStep(panel);
+        renderSignUpGoogleStep(panel);
       }
 
       main.appendChild(panel);
@@ -849,17 +846,17 @@ export function mountAuthView(options: MountAuthViewOptions): () => void {
 
   if (mode === 'callback') {
     const params = new URLSearchParams(window.location.search);
-    const zaloErr = params.get('error') || params.get('error_description');
+    const googleErr = params.get('error') || params.get('error_description');
     const code = params.get('code') || '';
     const state = params.get('state') || '';
 
-    if (zaloErr || !code || !state) {
+    if (googleErr || !code || !state) {
       loadingAction = 'none';
       notice = {
         kind: 'error',
-        text: zaloErr
-          ? `Zalo OAuth trả về lỗi: ${zaloErr}`
-          : 'Thiếu mã xác thực từ Zalo. Vui lòng thử đăng nhập hoặc đăng ký lại.',
+        text: googleErr
+          ? `Google OAuth trả về lỗi: ${googleErr}`
+          : 'Thiếu mã xác thực từ Google. Vui lòng thử đăng nhập hoặc đăng ký lại.',
       };
       render();
     } else {
@@ -896,13 +893,13 @@ export function mountAuthView(options: MountAuthViewOptions): () => void {
             return;
           }
 
-          throw new Error(result.error || 'Xác thực Zalo không thành công.');
+          throw new Error(result.error || 'Xác thực Google không thành công.');
         } catch (err) {
           if (destroyed) return;
           loadingAction = 'none';
           notice = {
             kind: 'error',
-            text: err instanceof Error ? err.message : 'Không thể xử lý phản hồi từ Zalo.',
+            text: err instanceof Error ? err.message : 'Không thể xử lý phản hồi từ Google.',
           };
           render();
         }
