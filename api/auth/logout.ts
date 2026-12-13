@@ -1,24 +1,15 @@
 import type { ServerResponse } from 'node:http';
 import {
-  COOKIE_OAUTH_SESSION,
-  COOKIE_PKCE,
-  COOKIE_SB_SESSION,
-  COOKIE_SIGNUP,
   appendSetCookies,
-  clearCookieHeader,
   getServerConfig,
-  parseCookies,
+  getSupabaseAdmin,
   sendJson,
-  unsealPayload,
-  type OAuthProvider,
   type VercelRequestLike,
 } from '../_lib/authHelpers.js';
-
-interface OAuthSessionCookie {
-  provider?: OAuthProvider;
-  accessToken?: string;
-  exp?: number;
-}
+import {
+  buildClearAllAuthCookies,
+  revokeAppSession,
+} from '../_lib/sessionStore.js';
 
 export default async function handler(
   req: VercelRequestLike,
@@ -31,41 +22,14 @@ export default async function handler(
 
   try {
     const config = getServerConfig();
-    if (config.cookieSecret) {
-      const cookies = parseCookies(req);
-      const sessionCookie = unsealPayload<OAuthSessionCookie>(
-        cookies[COOKIE_OAUTH_SESSION],
-        config.cookieSecret
-      );
-      const signupCookie = unsealPayload<OAuthSessionCookie>(
-        cookies[COOKIE_SIGNUP],
-        config.cookieSecret
-      );
-
-      if (sessionCookie?.provider === 'google' && sessionCookie.accessToken) {
-        await fetch('https://oauth2.googleapis.com/revoke', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-          body: new URLSearchParams({ token: sessionCookie.accessToken }).toString(),
-        }).catch(() => undefined);
-      } else if (signupCookie?.provider === 'google' && signupCookie.accessToken) {
-        await fetch('https://oauth2.googleapis.com/revoke', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-          body: new URLSearchParams({ token: signupCookie.accessToken }).toString(),
-        }).catch(() => undefined);
-      }
-    }
+    const supabaseAdmin = config.supabaseSecretKey
+      ? getSupabaseAdmin(config)
+      : null;
+    await revokeAppSession(req, supabaseAdmin, config);
   } catch {
     // Best-effort revocation; always clear session cookies below
   }
 
-  appendSetCookies(res, [
-    clearCookieHeader(req, COOKIE_PKCE),
-    clearCookieHeader(req, COOKIE_SIGNUP),
-    clearCookieHeader(req, COOKIE_OAUTH_SESSION),
-    clearCookieHeader(req, COOKIE_SB_SESSION),
-  ]);
-
+  appendSetCookies(res, buildClearAllAuthCookies(req));
   sendJson(res, 200, { ok: true });
 }

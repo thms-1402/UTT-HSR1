@@ -1,18 +1,17 @@
 import type { ServerResponse } from 'node:http';
 import {
-  COOKIE_PKCE,
   appendSetCookies,
   assertCookieSecret,
   assertProviderConfig,
   generatePkcePair,
   getServerConfig,
+  getSupabaseAdmin,
   readJsonBody,
-  sealPayload,
   sendJson,
-  serializeCookie,
   type OAuthProvider,
   type VercelRequestLike,
 } from '../../_lib/authHelpers.js';
+import { createOAuthPkceFlow } from '../../_lib/sessionStore.js';
 
 export default async function handler(
   req: VercelRequestLike,
@@ -34,18 +33,15 @@ export default async function handler(
     assertProviderConfig(config, provider);
 
     const { codeVerifier, codeChallenge, state } = generatePkcePair();
-    const sealed = sealPayload(
-      {
-        provider,
-        state,
-        codeVerifier,
-        intent,
-        exp: Date.now() + 10 * 60 * 1000,
-      },
-      config.cookieSecret
-    );
+    const supabaseAdmin = getSupabaseAdmin(config);
+    const pkceCookie = await createOAuthPkceFlow(req, supabaseAdmin, config, {
+      provider,
+      state,
+      codeVerifier,
+      intent,
+    });
 
-    appendSetCookies(res, [serializeCookie(req, COOKIE_PKCE, sealed, 600)]);
+    appendSetCookies(res, [pkceCookie]);
 
     let url = '';
     if (provider === 'google') {

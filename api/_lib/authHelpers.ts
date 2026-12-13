@@ -5,10 +5,17 @@ import { createClient, type SupabaseClient, type User } from '@supabase/supabase
 export type OAuthProvider = 'google' | 'zalo';
 export type UserRole = 'normal' | 'admin';
 
-export const COOKIE_PKCE = 'hsr_oauth_pkce';
-export const COOKIE_SIGNUP = 'hsr_oauth_signup';
-export const COOKIE_OAUTH_SESSION = 'hsr_oauth_session';
-export const COOKIE_SB_SESSION = 'hsr_sb_session';
+export const COOKIE_SESSION_ID = 'hsr_sid';
+export const COOKIE_PKCE_ID = 'hsr_pkce';
+export const COOKIE_SIGNUP_ID = 'hsr_signup';
+
+// Legacy cookie names cleared during logout for clean migration
+export const LEGACY_COOKIES = [
+  'hsr_oauth_pkce',
+  'hsr_oauth_signup',
+  'hsr_oauth_session',
+  'hsr_sb_session',
+];
 
 const PKCE_CHARSET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
 
@@ -344,7 +351,9 @@ export function timingSafeEqualStr(a: string, b: string): boolean {
   return crypto.timingSafeEqual(bufA, bufB);
 }
 
-export function isMissingSchemaError(err: { code?: string; message?: string } | null | undefined): boolean {
+export function isMissingSchemaError(
+  err: { code?: string; message?: string } | null | undefined
+): boolean {
   if (!err) return false;
   const code = String(err.code || '');
   const msg = String(err.message || '').toLowerCase();
@@ -360,6 +369,13 @@ export function isMissingSchemaError(err: { code?: string; message?: string } | 
 
 export function resolveUserRoleFromAuthUser(user: User): UserRole {
   return String(user.app_metadata?.role || '') === 'admin' ? 'admin' : 'normal';
+}
+
+export function resolveUserProviderFromAuthUser(user: User): OAuthProvider {
+  const appMeta = (user.app_metadata || {}) as Record<string, unknown>;
+  if (appMeta.zalo_id) return 'zalo';
+  if (appMeta.google_id) return 'google';
+  return String(appMeta.provider || '') === 'zalo' ? 'zalo' : 'google';
 }
 
 export function resolveUsernameFromAuthUser(user: User): string {
@@ -380,15 +396,14 @@ export function resolveUsernameFromAuthUser(user: User): string {
 export async function syncPublicUserRow(
   adminClient: SupabaseClient,
   user: User
-): Promise<void> {
-  try {
-    const appMeta = (user.app_metadata || {}) as Record<string, unknown>;
-    const userMeta = (user.user_metadata || {}) as Record<string, unknown>;
-    const role = resolveUserRoleFromAuthUser(user);
-    const provider: OAuthProvider = String(appMeta.provider || '') === 'zalo' ? 'zalo' : 'google';
-    const username = resolveUsernameFromAuthUser(user);
+): Promise<UserRole> {
+  const appMeta = (user.app_metadata || {}) as Record<string, unknown>;
+  const userMeta = (user.user_metadata || {}) as Record<string, unknown>;
+  const authRole = resolveUserRoleFromAuthUser(user);
+  const provider = resolveUserProviderFromAuthUser(user);
+  const username = resolveUsernameFromAuthUser(user);
 
-    // Preserve an existing admin promotion in public.users if present
+  try {
     const { data: existing, error: selErr } = await adminClient
       .from('users')
       .select('role')
@@ -396,11 +411,11 @@ export async function syncPublicUserRow(
       .maybeSingle();
 
     if (selErr && isMissingSchemaError(selErr)) {
-      return;
+      return authRole;
     }
 
     const effectiveRole: UserRole =
-      existing?.role === 'admin' || role === 'admin' ? 'admin' : 'normal';
+      existing?.role === 'admin' || authRole === 'admin' ? 'admin' : 'normal';
 
     await adminClient.from('users').upsert(
       {
@@ -411,119 +426,13 @@ export async function syncPublicUserRow(
         full_name: String(userMeta.full_name || ''),
         avatar_url: String(userMeta.avatar_url || ''),
         phone: String(appMeta.phone || userMeta.phone || ''),
-        email: String(appMeta.google_email || userMeta.google_email || (user.email || '')),
+        email: String(appMeta.google_email || userMeta.google_email || user.email || ''),
       },
       { onConflict: 'id' }
     );
+
+    return effectiveRole;
   } catch {
-    // Best-effort sync; do not block authentication if schema.sql is not yet applied
+    return authRole;
   }
-}
-
-export interface SupabaseSessionCookiePayload {
-  accessToken: string;
-  refreshToken: string;
-  exp: number;
-}
-
-export function buildSupabaseSessionCookie(
-  req: IncomingMessage,
-  accessToken: string,
-  refreshToken: string,
-  secret: string
-): string {
-  const sealed = sealPayload(
-    {
-      accessToken,
-      refreshToken,
-      exp: Date.now() + 7 * 24 * 60 * 60 * 1000,
-    },
-    secret
-  );
-  return serializeCookie(req, COOKIE_SB_SESSION, sealed, 7 * 24 * 60 * 60);
-}
-
-export interface AuthenticatedRequestContext {
-  user: User;
-  role: UserRole;
-  username: string;
-  fullName: string;
-  accessToken: string;
-  refreshedCookieHeader?: string;
-}
-
-export async function authenticateRequestUser(
-  req: IncomingMessage,
-  adminClient: SupabaseClient,
-  config?: ServerAuthConfig
-): Promise<AuthenticatedRequestContext | null> {
-  const authHeader = String(req.headers.authorization || '');
-  const match = /^Bearer\s+(.+)$/i.exec(authHeader);
-  let token = match?.[1]?.trim() || '';
-  let refreshToken = '';
-  let refreshedCookieHeader: string | undefined;
-
-  if (config?.cookieSecret) {
-    const cookies = parseCookies(req);
-    const cookiePayload = unsealPayload<SupabaseSessionCookiePayload>(
-      cookies[COOKIE_SB_SESSION],
-      config.cookieSecret
-    );
-    if (cookiePayload) {
-      if (!token) token = cookiePayload.accessToken;
-      refreshToken = cookiePayload.refreshToken;
-    }
-  }
-
-  if (!token && !refreshToken) return null;
-
-  let user: User | null = null;
-  if (token) {
-    const { data, error } = await adminClient.auth.getUser(token);
-    if (!error && data?.user) {
-      user = data.user;
-    }
-  }
-
-  // If access token expired, refresh using Supabase Auth and rotate the HttpOnly cookie
-  if (!user && refreshToken && config) {
-    const supabasePublic = getSupabasePublic(config);
-    const { data: refreshData, error: refreshErr } =
-      await supabasePublic.auth.refreshSession({ refresh_token: refreshToken });
-    if (!refreshErr && refreshData?.session && refreshData?.user) {
-      user = refreshData.user;
-      token = refreshData.session.access_token;
-      if (config.cookieSecret) {
-        refreshedCookieHeader = buildSupabaseSessionCookie(
-          req,
-          refreshData.session.access_token,
-          refreshData.session.refresh_token,
-          config.cookieSecret
-        );
-      }
-    }
-  }
-
-  if (!user) return null;
-
-  let role = resolveUserRoleFromAuthUser(user);
-  let username = resolveUsernameFromAuthUser(user);
-
-  const { data: profileRow, error: profileErr } = await adminClient
-    .from('users')
-    .select('role, username')
-    .eq('id', user.id)
-    .maybeSingle();
-
-  if (!profileErr && profileRow) {
-    if (profileRow.role === 'admin') role = 'admin';
-    if (profileRow.username) username = String(profileRow.username);
-  } else if (profileErr && !isMissingSchemaError(profileErr)) {
-    // Ignore transient profile read error and rely on app_metadata
-  }
-
-  const userMeta = (user.user_metadata || {}) as Record<string, unknown>;
-  const fullName = String(userMeta.full_name || username || 'Người dùng');
-
-  return { user, role, username, fullName, accessToken: token, refreshedCookieHeader };
 }

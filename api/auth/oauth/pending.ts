@@ -1,22 +1,11 @@
 import type { ServerResponse } from 'node:http';
 import {
-  COOKIE_SIGNUP,
   getServerConfig,
-  parseCookies,
+  getSupabaseAdmin,
   sendJson,
-  unsealPayload,
-  type OAuthProvider,
   type VercelRequestLike,
 } from '../../_lib/authHelpers.js';
-
-interface PendingSignupPayload {
-  provider: OAuthProvider;
-  providerId: string;
-  email: string;
-  name: string;
-  avatar: string;
-  exp: number;
-}
+import { readOAuthSignupFlow } from '../../_lib/sessionStore.js';
 
 export default async function handler(
   req: VercelRequestLike,
@@ -29,16 +18,13 @@ export default async function handler(
 
   try {
     const config = getServerConfig();
-    if (!config.cookieSecret) {
+    if (!config.cookieSecret || !config.supabaseSecretKey) {
       sendJson(res, 200, { pending: false });
       return;
     }
 
-    const cookies = parseCookies(req);
-    const pending = unsealPayload<PendingSignupPayload>(
-      cookies[COOKIE_SIGNUP],
-      config.cookieSecret
-    );
+    const supabaseAdmin = getSupabaseAdmin(config);
+    const pending = await readOAuthSignupFlow(req, supabaseAdmin, config);
 
     if (!pending) {
       sendJson(res, 200, { pending: false });

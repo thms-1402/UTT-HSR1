@@ -1,37 +1,28 @@
 import type { ServerResponse } from 'node:http';
 import {
-  COOKIE_OAUTH_SESSION,
-  COOKIE_PKCE,
-  COOKIE_SIGNUP,
+  COOKIE_PKCE_ID,
+  COOKIE_SIGNUP_ID,
+  LEGACY_COOKIES,
   appendSetCookies,
   assertCookieSecret,
   assertProviderConfig,
-  buildSupabaseSessionCookie,
   clearCookieHeader,
   findUserByProviderId,
   getServerConfig,
   getSupabaseAdmin,
   getSupabasePublic,
-  parseCookies,
   readJsonBody,
-  sealPayload,
   sendJson,
-  serializeCookie,
   syncPublicUserRow,
-  timingSafeEqualStr,
-  unsealPayload,
   type OAuthProvider,
   type ServerAuthConfig,
   type VercelRequestLike,
 } from '../../_lib/authHelpers.js';
-
-interface PkceCookiePayload {
-  provider: OAuthProvider;
-  state: string;
-  codeVerifier: string;
-  intent: 'signin' | 'signup';
-  exp: number;
-}
+import {
+  consumeOAuthPkceFlow,
+  createAppSession,
+  createOAuthSignupFlow,
+} from '../../_lib/sessionStore.js';
 
 interface VerifiedOAuthProfile {
   provider: OAuthProvider;
@@ -211,12 +202,12 @@ export default async function handler(
       return;
     }
 
-    const cookies = parseCookies(req);
-    const pkce = unsealPayload<PkceCookiePayload>(cookies[COOKIE_PKCE], config.cookieSecret);
+    const supabaseAdmin = getSupabaseAdmin(config);
+    const pkce = await consumeOAuthPkceFlow(req, supabaseAdmin, config, state);
 
-    appendSetCookies(res, [clearCookieHeader(req, COOKIE_PKCE)]);
+    appendSetCookies(res, [clearCookieHeader(req, COOKIE_PKCE_ID)]);
 
-    if (!pkce || !timingSafeEqualStr(pkce.state, state)) {
+    if (!pkce) {
       sendJson(res, 400, {
         error: 'Phiên xác thực OAuth không hợp lệ hoặc đã hết hạn. Vui lòng thử lại.',
       });
@@ -240,7 +231,6 @@ export default async function handler(
       return;
     }
 
-    const supabaseAdmin = getSupabaseAdmin(config);
     const existingUser = await findUserByProviderId(
       supabaseAdmin,
       provider,
@@ -262,6 +252,11 @@ export default async function handler(
       const { data: updatedUser } = await supabaseAdmin.auth.admin.updateUserById(
         existingUser.id,
         {
+          app_metadata: {
+            ...(existingUser.app_metadata || {}),
+            [metaField]: profile.providerId,
+            ...(profile.email ? { google_email: profile.email } : {}),
+          },
           user_metadata: {
             ...(existingUser.user_metadata || {}),
             full_name: profile.name,
@@ -298,23 +293,18 @@ export default async function handler(
         return;
       }
 
-      const sessionMarker = sealPayload(
-        {
-          provider,
-          providerId: profile.providerId,
-          accessToken: profile.accessToken,
-          exp: Date.now() + 7 * 24 * 60 * 60 * 1000,
-        },
-        config.cookieSecret
-      );
+      const sessionCookie = await createAppSession(req, supabaseAdmin, config, {
+        userId: existingUser.id,
+        accessToken: otpData.session.access_token,
+        refreshToken: otpData.session.refresh_token,
+        oauthProvider: provider,
+        oauthAccessToken: profile.accessToken,
+      });
+
       appendSetCookies(res, [
-        serializeCookie(req, COOKIE_OAUTH_SESSION, sessionMarker, 7 * 24 * 60 * 60),
-        buildSupabaseSessionCookie(
-          req,
-          otpData.session.access_token,
-          otpData.session.refresh_token,
-          config.cookieSecret
-        ),
+        clearCookieHeader(req, COOKIE_SIGNUP_ID),
+        ...LEGACY_COOKIES.map((name) => clearCookieHeader(req, name)),
+        sessionCookie,
       ]);
 
       sendJson(res, 200, {
@@ -336,20 +326,16 @@ export default async function handler(
       return;
     }
 
-    const pendingSignup = sealPayload(
-      {
-        provider,
-        providerId: profile.providerId,
-        email: profile.email,
-        name: profile.name,
-        avatar: profile.avatar,
-        accessToken: profile.accessToken,
-        exp: Date.now() + 15 * 60 * 1000,
-      },
-      config.cookieSecret
-    );
+    const signupCookie = await createOAuthSignupFlow(req, supabaseAdmin, config, {
+      provider,
+      providerId: profile.providerId,
+      email: profile.email,
+      name: profile.name,
+      avatar: profile.avatar,
+      oauthAccessToken: profile.accessToken,
+    });
 
-    appendSetCookies(res, [serializeCookie(req, COOKIE_SIGNUP, pendingSignup, 15 * 60)]);
+    appendSetCookies(res, [signupCookie]);
 
     sendJson(res, 200, {
       status: 'needs_password',

@@ -1,4 +1,4 @@
--- Run this script once in Supabase SQL Editor:
+-- Run this script in Supabase SQL Editor:
 -- https://supabase.com/dashboard/project/dgxkiqgaevpkscconyvc/sql
 
 create extension if not exists pgcrypto;
@@ -19,7 +19,44 @@ create table if not exists public.users (
 
 create index if not exists idx_public_users_role on public.users (role);
 
--- 2. Support tickets table
+-- 2. Server-verified sessions stored in Supabase Database (no localStorage)
+create table if not exists public.app_sessions (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users (id) on delete cascade,
+  access_token text not null,
+  refresh_token text not null,
+  oauth_provider text not null default '',
+  oauth_access_token text not null default '',
+  expires_at timestamptz not null,
+  revoked_at timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists idx_app_sessions_user_id on public.app_sessions (user_id);
+create index if not exists idx_app_sessions_expires_at on public.app_sessions (expires_at);
+
+-- 3. OAuth PKCE & pending first-time signup flows stored in Supabase Database
+create table if not exists public.oauth_flows (
+  id uuid primary key default gen_random_uuid(),
+  flow_type text not null check (flow_type in ('pkce', 'signup')),
+  provider text not null check (provider in ('google', 'zalo')),
+  state text not null default '',
+  code_verifier text not null default '',
+  intent text not null default 'signin' check (intent in ('signin', 'signup')),
+  provider_id text not null default '',
+  email text not null default '',
+  name text not null default '',
+  avatar text not null default '',
+  oauth_access_token text not null default '',
+  expires_at timestamptz not null,
+  consumed_at timestamptz,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_oauth_flows_expires_at on public.oauth_flows (expires_at);
+
+-- 4. Support tickets table
 create table if not exists public.support_tickets (
   id uuid primary key default gen_random_uuid(),
   ticket_code text not null unique,
@@ -37,7 +74,7 @@ create table if not exists public.support_tickets (
 create index if not exists idx_support_tickets_user_id on public.support_tickets (user_id, created_at desc);
 create index if not exists idx_support_tickets_status on public.support_tickets (status, created_at desc);
 
--- 3. Ticket replies table
+-- 5. Ticket replies table
 create table if not exists public.ticket_replies (
   id uuid primary key default gen_random_uuid(),
   ticket_id uuid not null references public.support_tickets (id) on delete cascade,
@@ -50,7 +87,7 @@ create table if not exists public.ticket_replies (
 
 create index if not exists idx_ticket_replies_ticket_id on public.ticket_replies (ticket_id, created_at asc);
 
--- 4. Updated-at helper trigger
+-- 6. Updated-at helper trigger
 create or replace function public.touch_updated_at()
 returns trigger
 language plpgsql
@@ -66,12 +103,17 @@ create trigger trg_public_users_updated_at
 before update on public.users
 for each row execute function public.touch_updated_at();
 
+drop trigger if exists trg_app_sessions_updated_at on public.app_sessions;
+create trigger trg_app_sessions_updated_at
+before update on public.app_sessions
+for each row execute function public.touch_updated_at();
+
 drop trigger if exists trg_support_tickets_updated_at on public.support_tickets;
 create trigger trg_support_tickets_updated_at
 before update on public.support_tickets
 for each row execute function public.touch_updated_at();
 
--- 5. Sync new auth.users automatically into public.users
+-- 7. Sync new auth.users automatically into public.users
 create or replace function public.handle_new_auth_user()
 returns trigger
 language plpgsql
@@ -88,6 +130,7 @@ begin
     else 'normal'
   end;
   v_provider := case
+    when coalesce(new.raw_app_meta_data ->> 'zalo_id', '') <> '' then 'zalo'
     when coalesce(new.raw_app_meta_data ->> 'provider', 'google') = 'zalo' then 'zalo'
     else 'google'
   end;
@@ -128,7 +171,7 @@ create trigger on_auth_user_created
 after insert on auth.users
 for each row execute function public.handle_new_auth_user();
 
--- 6. Security-definer admin check (avoids RLS recursion)
+-- 8. Security-definer admin check (avoids RLS recursion)
 create or replace function public.is_admin()
 returns boolean
 language sql
@@ -143,10 +186,12 @@ as $$
   );
 $$;
 
--- 7. Grants & Row Level Security
+-- 9. Grants & Row Level Security
 grant usage on schema public to anon, authenticated, service_role;
 
 grant all privileges on table public.users to service_role;
+grant all privileges on table public.app_sessions to service_role;
+grant all privileges on table public.oauth_flows to service_role;
 grant all privileges on table public.support_tickets to service_role;
 grant all privileges on table public.ticket_replies to service_role;
 
@@ -157,6 +202,8 @@ grant select, insert on table public.ticket_replies to authenticated;
 grant execute on function public.is_admin() to authenticated, service_role;
 
 alter table public.users enable row level security;
+alter table public.app_sessions enable row level security;
+alter table public.oauth_flows enable row level security;
 alter table public.support_tickets enable row level security;
 alter table public.ticket_replies enable row level security;
 

@@ -1,36 +1,27 @@
 import type { ServerResponse } from 'node:http';
 import {
-  COOKIE_OAUTH_SESSION,
-  COOKIE_SIGNUP,
+  COOKIE_PKCE_ID,
+  COOKIE_SIGNUP_ID,
+  LEGACY_COOKIES,
   appendSetCookies,
   assertCookieSecret,
-  buildSupabaseSessionCookie,
   clearCookieHeader,
   findUserByProviderId,
   getServerConfig,
   getSupabaseAdmin,
   getSupabasePublic,
   normalizePhoneNumber,
-  parseCookies,
   readJsonBody,
-  sealPayload,
   sendJson,
-  serializeCookie,
   syncPublicUserRow,
-  unsealPayload,
   type OAuthProvider,
   type VercelRequestLike,
 } from '../_lib/authHelpers.js';
-
-interface PendingSignupPayload {
-  provider: OAuthProvider;
-  providerId: string;
-  email: string;
-  name: string;
-  avatar: string;
-  accessToken?: string;
-  exp: number;
-}
+import {
+  createAppSession,
+  markOAuthSignupFlowConsumed,
+  readOAuthSignupFlow,
+} from '../_lib/sessionStore.js';
 
 export default async function handler(
   req: VercelRequestLike,
@@ -45,11 +36,8 @@ export default async function handler(
     const config = getServerConfig();
     assertCookieSecret(config);
 
-    const cookies = parseCookies(req);
-    const pending = unsealPayload<PendingSignupPayload>(
-      cookies[COOKIE_SIGNUP],
-      config.cookieSecret
-    );
+    const supabaseAdmin = getSupabaseAdmin(config);
+    const pending = await readOAuthSignupFlow(req, supabaseAdmin, config);
 
     if (!pending) {
       sendJson(res, 401, {
@@ -113,15 +101,14 @@ export default async function handler(
       canonicalDigits = phoneInfo.canonicalDigits;
     }
 
-    const supabaseAdmin = getSupabaseAdmin(config);
-
     const existingByProvider = await findUserByProviderId(
       supabaseAdmin,
       provider,
       pending.providerId
     );
     if (existingByProvider) {
-      appendSetCookies(res, [clearCookieHeader(req, COOKIE_SIGNUP)]);
+      await markOAuthSignupFlowConsumed(supabaseAdmin, pending.fid);
+      appendSetCookies(res, [clearCookieHeader(req, COOKIE_SIGNUP_ID)]);
       sendJson(res, 409, {
         error: `Tài khoản ${providerLabel} này đã được đăng ký trước đó. Vui lòng chuyển sang Đăng nhập.`,
       });
@@ -171,20 +158,12 @@ export default async function handler(
       await syncPublicUserRow(supabaseAdmin, createdData.user);
     }
 
+    await markOAuthSignupFlowConsumed(supabaseAdmin, pending.fid);
+
     const { data: linkData, error: linkErr } = await supabaseAdmin.auth.admin.generateLink({
       type: 'magiclink',
       email: authEmail,
     });
-
-    const sessionMarker = sealPayload(
-      {
-        provider,
-        providerId: pending.providerId,
-        accessToken: pending.accessToken,
-        exp: Date.now() + 7 * 24 * 60 * 60 * 1000,
-      },
-      config.cookieSecret
-    );
 
     if (!linkErr && linkData?.properties?.hashed_token) {
       const supabasePublic = getSupabasePublic(config);
@@ -193,16 +172,21 @@ export default async function handler(
         type: 'email',
       });
 
-      if (!otpErr && otpData?.session) {
+      const resolvedUserId = otpData?.user?.id || createdData?.user?.id || '';
+      if (!otpErr && otpData?.session && resolvedUserId) {
+        const sessionCookie = await createAppSession(req, supabaseAdmin, config, {
+          userId: resolvedUserId,
+          accessToken: otpData.session.access_token,
+          refreshToken: otpData.session.refresh_token,
+          oauthProvider: provider,
+          oauthAccessToken: pending.oauthAccessToken,
+        });
+
         appendSetCookies(res, [
-          clearCookieHeader(req, COOKIE_SIGNUP),
-          serializeCookie(req, COOKIE_OAUTH_SESSION, sessionMarker, 7 * 24 * 60 * 60),
-          buildSupabaseSessionCookie(
-            req,
-            otpData.session.access_token,
-            otpData.session.refresh_token,
-            config.cookieSecret
-          ),
+          clearCookieHeader(req, COOKIE_SIGNUP_ID),
+          clearCookieHeader(req, COOKIE_PKCE_ID),
+          ...LEGACY_COOKIES.map((name) => clearCookieHeader(req, name)),
+          sessionCookie,
         ]);
 
         sendJson(res, 200, {
@@ -215,10 +199,7 @@ export default async function handler(
       }
     }
 
-    appendSetCookies(res, [
-      clearCookieHeader(req, COOKIE_SIGNUP),
-      serializeCookie(req, COOKIE_OAUTH_SESSION, sessionMarker, 7 * 24 * 60 * 60),
-    ]);
+    appendSetCookies(res, [clearCookieHeader(req, COOKIE_SIGNUP_ID)]);
 
     sendJson(res, 200, {
       status: 'created_login_required',

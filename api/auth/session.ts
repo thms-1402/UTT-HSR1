@@ -1,14 +1,15 @@
 import type { ServerResponse } from 'node:http';
 import {
-  COOKIE_SB_SESSION,
   appendSetCookies,
-  authenticateRequestUser,
-  clearCookieHeader,
   getServerConfig,
   getSupabaseAdmin,
   sendJson,
   type VercelRequestLike,
 } from '../_lib/authHelpers.js';
+import {
+  buildClearAllAuthCookies,
+  resolveAppSession,
+} from '../_lib/sessionStore.js';
 
 export default async function handler(
   req: VercelRequestLike,
@@ -22,10 +23,10 @@ export default async function handler(
   try {
     const config = getServerConfig();
     const supabaseAdmin = getSupabaseAdmin(config);
-    const ctx = await authenticateRequestUser(req, supabaseAdmin, config);
+    const ctx = await resolveAppSession(req, supabaseAdmin, config);
 
     if (!ctx) {
-      appendSetCookies(res, [clearCookieHeader(req, COOKIE_SB_SESSION)]);
+      appendSetCookies(res, buildClearAllAuthCookies(req));
       sendJson(res, 200, { signedIn: false, user: null });
       return;
     }
@@ -34,9 +35,6 @@ export default async function handler(
       appendSetCookies(res, [ctx.refreshedCookieHeader]);
     }
 
-    const userMeta = (ctx.user.user_metadata || {}) as Record<string, unknown>;
-    const appMeta = (ctx.user.app_metadata || {}) as Record<string, unknown>;
-
     sendJson(res, 200, {
       signedIn: true,
       accessToken: ctx.accessToken,
@@ -44,12 +42,12 @@ export default async function handler(
         id: ctx.user.id,
         username: ctx.username,
         role: ctx.role,
-        phone: String(appMeta.phone || userMeta.phone || ''),
+        phone: ctx.phone,
         fullName: ctx.fullName,
-        avatarUrl: String(userMeta.avatar_url || ''),
-        googleId: String(appMeta.google_id || userMeta.google_id || ''),
-        googleEmail: String(appMeta.google_email || userMeta.google_email || ''),
-        zaloId: String(appMeta.zalo_id || userMeta.zalo_id || ''),
+        avatarUrl: ctx.avatarUrl,
+        googleId: ctx.googleId,
+        googleEmail: ctx.email,
+        zaloId: ctx.zaloId,
       },
     });
   } catch (err) {

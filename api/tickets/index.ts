@@ -2,7 +2,6 @@ import crypto from 'node:crypto';
 import type { ServerResponse } from 'node:http';
 import {
   appendSetCookies,
-  authenticateRequestUser,
   getServerConfig,
   getSupabaseAdmin,
   isMissingSchemaError,
@@ -10,6 +9,7 @@ import {
   sendJson,
   type VercelRequestLike,
 } from '../_lib/authHelpers.js';
+import { resolveAppSession } from '../_lib/sessionStore.js';
 
 const VALID_CATEGORIES = new Set(['technical', 'account', 'simulation', 'other']);
 
@@ -20,7 +20,7 @@ export default async function handler(
   try {
     const config = getServerConfig();
     const supabaseAdmin = getSupabaseAdmin(config);
-    const ctx = await authenticateRequestUser(req, supabaseAdmin, config);
+    const ctx = await resolveAppSession(req, supabaseAdmin, config);
 
     if (!ctx) {
       sendJson(res, 401, { error: 'Vui lòng đăng nhập để sử dụng Hòm thư hỗ trợ.' });

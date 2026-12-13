@@ -1084,7 +1084,18 @@ export function App() {
     document.title = 'Mô hình Cảnh báo An toàn Đường sắt Tốc độ cao';
   }, []);
 
-  const handleAuthenticated = useCallback(() => {
+  const handleAuthenticated = useCallback(async () => {
+    const user = await verifySupabaseSession();
+    if (!user) {
+      setCurrentUser(null);
+      setAuthStatus('signed_out');
+      window.history.replaceState(null, '', '/auth?tab=signin');
+      setRouteMode('auth');
+      return;
+    }
+
+    setCurrentUser(user);
+    setAuthStatus('signed_in');
     setAssetsReady(false);
     setChartReady(false);
     setMinDelayDone(false);
@@ -1094,8 +1105,14 @@ export function App() {
     window.history.replaceState(null, '', '/');
     setRouteMode('app');
     document.title = 'Mô hình Cảnh báo An toàn Đường sắt Tốc độ cao';
-    void syncSession();
-  }, [syncSession]);
+  }, []);
+
+  const handleSessionUnauthorized = useCallback(() => {
+    setCurrentUser(null);
+    setAuthStatus('signed_out');
+    window.history.replaceState(null, '', '/auth?tab=signin');
+    setRouteMode('auth');
+  }, []);
 
   const handleSignOut = useCallback(async () => {
     setSigningOut(true);
@@ -1250,6 +1267,7 @@ export function App() {
               signingOut={signingOut}
               onSignOut={handleSignOut}
               onBackToApp={handleBackToApp}
+              onUnauthorized={handleSessionUnauthorized}
             />
           </RootErrorBoundary>
         </AntdApp>

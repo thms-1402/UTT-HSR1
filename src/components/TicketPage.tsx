@@ -37,7 +37,6 @@ import {
 import logoColourised from '../../logo_utt/colourised.webp';
 import logoWhite from '../../logo_utt/White.webp';
 import {
-  getAccessToken,
   type AuthenticatedUserProfile,
   type UserRole,
 } from '../lib/supabase';
@@ -77,6 +76,7 @@ interface TicketPageProps {
   signingOut: boolean;
   onSignOut: () => void;
   onBackToApp: () => void;
+  onUnauthorized?: () => void;
 }
 
 const STATUS_META: Record<TicketStatus, { label: string; color: string }> = {
@@ -115,6 +115,7 @@ export const TicketPage: React.FC<TicketPageProps> = ({
   signingOut,
   onSignOut,
   onBackToApp,
+  onUnauthorized,
 }) => {
   const { message } = AntdApp.useApp();
   const { token } = theme.useToken();
@@ -142,12 +143,16 @@ export const TicketPage: React.FC<TicketPageProps> = ({
     setLoading(true);
     setSchemaMissing(null);
     try {
-      const accessToken = getAccessToken();
       const res = await fetch('/api/tickets', {
         method: 'GET',
         credentials: 'same-origin',
-        headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : undefined,
+        cache: 'no-store',
       });
+      if (res.status === 401) {
+        message.error('Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.');
+        onUnauthorized?.();
+        return;
+      }
       const data = (await res.json()) as {
         code?: string;
         error?: string;
@@ -178,7 +183,7 @@ export const TicketPage: React.FC<TicketPageProps> = ({
     } finally {
       setLoading(false);
     }
-  }, [message]);
+  }, [message, onUnauthorized]);
 
   useEffect(() => {
     document.title = 'Hòm thư hỗ trợ — UTT HSR';
@@ -205,16 +210,20 @@ export const TicketPage: React.FC<TicketPageProps> = ({
   }) => {
     setCreating(true);
     try {
-      const accessToken = getAccessToken();
       const res = await fetch('/api/tickets', {
         method: 'POST',
         credentials: 'same-origin',
+        cache: 'no-store',
         headers: {
           'Content-Type': 'application/json',
-          ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
         },
         body: JSON.stringify(values),
       });
+      if (res.status === 401) {
+        message.error('Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.');
+        onUnauthorized?.();
+        return;
+      }
       const data = (await res.json()) as {
         code?: string;
         error?: string;
@@ -245,19 +254,23 @@ export const TicketPage: React.FC<TicketPageProps> = ({
     if (!selectedTicket || !replyText.trim()) return;
     setReplying(true);
     try {
-      const accessToken = getAccessToken();
       const res = await fetch('/api/tickets/reply', {
         method: 'POST',
         credentials: 'same-origin',
+        cache: 'no-store',
         headers: {
           'Content-Type': 'application/json',
-          ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
         },
         body: JSON.stringify({
           ticketId: selectedTicket.id,
           message: replyText.trim(),
         }),
       });
+      if (res.status === 401) {
+        message.error('Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.');
+        onUnauthorized?.();
+        return;
+      }
       const data = (await res.json()) as {
         error?: string;
         reply?: TicketReplyItem;
@@ -294,19 +307,23 @@ export const TicketPage: React.FC<TicketPageProps> = ({
     if (!selectedTicket) return;
     setUpdatingStatus(true);
     try {
-      const accessToken = getAccessToken();
       const res = await fetch('/api/tickets/status', {
         method: 'POST',
         credentials: 'same-origin',
+        cache: 'no-store',
         headers: {
           'Content-Type': 'application/json',
-          ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
         },
         body: JSON.stringify({
           ticketId: selectedTicket.id,
           status: nextStatus,
         }),
       });
+      if (res.status === 401) {
+        message.error('Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.');
+        onUnauthorized?.();
+        return;
+      }
       const data = (await res.json()) as { error?: string; status?: TicketStatus };
       if (!res.ok) {
         throw new Error(data.error || 'Không thể cập nhật trạng thái.');
