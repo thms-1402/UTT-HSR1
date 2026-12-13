@@ -1,0 +1,200 @@
+-- Run this script once in Supabase SQL Editor:
+-- https://supabase.com/dashboard/project/dgxkiqgaevpkscconyvc/sql
+
+create extension if not exists pgcrypto;
+
+-- 1. User schema with two user types: 'normal' (Normal user) and 'admin' (Admin user)
+create table if not exists public.users (
+  id uuid primary key references auth.users (id) on delete cascade,
+  username text not null unique,
+  role text not null default 'normal' check (role in ('normal', 'admin')),
+  auth_provider text not null default 'google' check (auth_provider in ('google', 'zalo')),
+  full_name text not null default '',
+  avatar_url text not null default '',
+  phone text not null default '',
+  email text not null default '',
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists idx_public_users_role on public.users (role);
+
+-- 2. Support tickets table
+create table if not exists public.support_tickets (
+  id uuid primary key default gen_random_uuid(),
+  ticket_code text not null unique,
+  user_id uuid not null references auth.users (id) on delete cascade,
+  username text not null,
+  user_name text not null default '',
+  subject text not null,
+  category text not null default 'technical' check (category in ('technical', 'account', 'simulation', 'other')),
+  description text not null,
+  status text not null default 'open' check (status in ('open', 'in_progress', 'answered', 'closed')),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists idx_support_tickets_user_id on public.support_tickets (user_id, created_at desc);
+create index if not exists idx_support_tickets_status on public.support_tickets (status, created_at desc);
+
+-- 3. Ticket replies table
+create table if not exists public.ticket_replies (
+  id uuid primary key default gen_random_uuid(),
+  ticket_id uuid not null references public.support_tickets (id) on delete cascade,
+  author_id uuid not null references auth.users (id) on delete cascade,
+  author_name text not null,
+  author_role text not null default 'normal' check (author_role in ('normal', 'admin')),
+  message text not null,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_ticket_replies_ticket_id on public.ticket_replies (ticket_id, created_at asc);
+
+-- 4. Updated-at helper trigger
+create or replace function public.touch_updated_at()
+returns trigger
+language plpgsql
+as $$
+begin
+  new.updated_at = now();
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_public_users_updated_at on public.users;
+create trigger trg_public_users_updated_at
+before update on public.users
+for each row execute function public.touch_updated_at();
+
+drop trigger if exists trg_support_tickets_updated_at on public.support_tickets;
+create trigger trg_support_tickets_updated_at
+before update on public.support_tickets
+for each row execute function public.touch_updated_at();
+
+-- 5. Sync new auth.users automatically into public.users
+create or replace function public.handle_new_auth_user()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_role text;
+  v_provider text;
+  v_username text;
+begin
+  v_role := case
+    when coalesce(new.raw_app_meta_data ->> 'role', 'normal') = 'admin' then 'admin'
+    else 'normal'
+  end;
+  v_provider := case
+    when coalesce(new.raw_app_meta_data ->> 'provider', 'google') = 'zalo' then 'zalo'
+    else 'google'
+  end;
+  v_username := coalesce(
+    nullif(new.raw_app_meta_data ->> 'username', ''),
+    nullif(new.raw_app_meta_data ->> 'phone', ''),
+    nullif(new.raw_user_meta_data ->> 'username', ''),
+    nullif(new.email, ''),
+    new.id::text
+  );
+
+  insert into public.users (id, username, role, auth_provider, full_name, avatar_url, phone, email)
+  values (
+    new.id,
+    v_username,
+    v_role,
+    v_provider,
+    coalesce(new.raw_user_meta_data ->> 'full_name', ''),
+    coalesce(new.raw_user_meta_data ->> 'avatar_url', ''),
+    coalesce(new.raw_app_meta_data ->> 'phone', new.raw_user_meta_data ->> 'phone', ''),
+    coalesce(new.raw_app_meta_data ->> 'google_email', new.email, '')
+  )
+  on conflict (id) do update set
+    username = excluded.username,
+    role = excluded.role,
+    auth_provider = excluded.auth_provider,
+    full_name = excluded.full_name,
+    avatar_url = excluded.avatar_url,
+    phone = excluded.phone,
+    email = excluded.email;
+
+  return new;
+end;
+$$;
+
+drop trigger if exists on_auth_user_created on auth.users;
+create trigger on_auth_user_created
+after insert on auth.users
+for each row execute function public.handle_new_auth_user();
+
+-- 6. Security-definer admin check (avoids RLS recursion)
+create or replace function public.is_admin()
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1
+    from public.users u
+    where u.id = auth.uid() and u.role = 'admin'
+  );
+$$;
+
+-- 7. Row Level Security
+alter table public.users enable row level security;
+alter table public.support_tickets enable row level security;
+alter table public.ticket_replies enable row level security;
+
+drop policy if exists "Users read own or admin all" on public.users;
+create policy "Users read own or admin all"
+on public.users for select
+using (id = auth.uid() or public.is_admin());
+
+drop policy if exists "Tickets read own or admin all" on public.support_tickets;
+create policy "Tickets read own or admin all"
+on public.support_tickets for select
+using (user_id = auth.uid() or public.is_admin());
+
+drop policy if exists "Tickets insert own" on public.support_tickets;
+create policy "Tickets insert own"
+on public.support_tickets for insert
+with check (user_id = auth.uid());
+
+drop policy if exists "Tickets update own close or admin all" on public.support_tickets;
+create policy "Tickets update own close or admin all"
+on public.support_tickets for update
+using (user_id = auth.uid() or public.is_admin());
+
+drop policy if exists "Replies read own ticket or admin all" on public.ticket_replies;
+create policy "Replies read own ticket or admin all"
+on public.ticket_replies for select
+using (
+  public.is_admin()
+  or exists (
+    select 1 from public.support_tickets t
+    where t.id = ticket_id and t.user_id = auth.uid()
+  )
+);
+
+drop policy if exists "Replies insert own ticket or admin all" on public.ticket_replies;
+create policy "Replies insert own ticket or admin all"
+on public.ticket_replies for insert
+with check (
+  author_id = auth.uid()
+  and (
+    public.is_admin()
+    or exists (
+      select 1 from public.support_tickets t
+      where t.id = ticket_id and t.user_id = auth.uid()
+    )
+  )
+);
+
+-- To promote an existing account to Admin user, run:
+-- update public.users set role = 'admin' where username = 'your_gmail_or_phone';
+-- update auth.users
+--   set raw_app_meta_data = coalesce(raw_app_meta_data, '{}'::jsonb) || '{"role":"admin"}'::jsonb
+--   where id = (select id from public.users where username = 'your_gmail_or_phone');

@@ -66,6 +66,7 @@ export const VI_TEXT = {
     clearObstacle: 'Xóa tất cả',
     removeSelectedObstacle: 'Xóa vật cản',
     hardwareLink: 'Phần cứng',
+    mailbox: 'Hòm thư',
     clearLogs: 'Xóa nhật ký',
   },
   metrics: {

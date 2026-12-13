@@ -8,6 +8,7 @@ import {
   EyeFilled,
   EyeInvisibleFilled,
   GoogleCircleFilled,
+  IdcardFilled,
   InfoCircleFilled,
   LockFilled,
   MessageFilled,
@@ -128,6 +129,7 @@ export function mountAuthView(options: MountAuthViewOptions): () => void {
   const mountFilledIcon = (slot: HTMLElement, iconName: string) => {
     const iconMap: Record<string, React.ReactElement> = {
       phone: React.createElement(PhoneFilled),
+      idcard: React.createElement(IdcardFilled),
       lock: React.createElement(LockFilled),
       safety: React.createElement(SafetyCertificateFilled),
       check: React.createElement(CheckCircleFilled),
@@ -493,13 +495,13 @@ export function mountAuthView(options: MountAuthViewOptions): () => void {
 
     form.appendChild(
       createInputRow({
-        id: 'hsr-signin-phone',
-        label: 'Số điện thoại (Tên đăng nhập)',
-        type: 'tel',
+        id: 'hsr-signin-identifier',
+        label: 'Số điện thoại hoặc Gmail',
+        type: 'text',
         value: phoneSignInVal,
-        placeholder: 'Ví dụ: 0912345678',
-        autoComplete: 'tel',
-        iconName: 'phone',
+        placeholder: '0912345678 hoặc ten@gmail.com',
+        autoComplete: 'username',
+        iconName: 'idcard',
         disabled: isBusy,
         onInput: (val) => {
           phoneSignInVal = val;
@@ -550,7 +552,7 @@ export function mountAuthView(options: MountAuthViewOptions): () => void {
           headers: { 'Content-Type': 'application/json' },
           credentials: 'same-origin',
           body: JSON.stringify({
-            phone: phoneSignInVal,
+            identifier: phoneSignInVal,
             password: passwordSignInVal,
           }),
         });
@@ -593,7 +595,13 @@ export function mountAuthView(options: MountAuthViewOptions): () => void {
     const stepsBox = el('div', 'hsr-vauth-steps');
     const ol = el('ol');
     ol.appendChild(el('li', undefined, 'Xác thực danh tính qua Google hoặc Zalo.'));
-    ol.appendChild(el('li', undefined, 'Nhập số điện thoại (tên đăng nhập) và tạo mật khẩu mới.'));
+    ol.appendChild(
+      el(
+        'li',
+        undefined,
+        'Tạo mật khẩu đăng nhập (Zalo nhập thêm Số điện thoại; Google tự động dùng Gmail của bạn).'
+      )
+    );
     stepsBox.appendChild(ol);
     panel.appendChild(stepsBox);
 
@@ -602,6 +610,7 @@ export function mountAuthView(options: MountAuthViewOptions): () => void {
 
   const renderCreatePasswordStep = (panel: HTMLElement) => {
     const isBusy = loadingAction !== 'none';
+    const isZaloProvider = pendingProfile?.provider === 'zalo';
 
     if (pendingProfile) {
       const oauthCard = el('div', 'hsr-vauth-oauth-card');
@@ -630,21 +639,23 @@ export function mountAuthView(options: MountAuthViewOptions): () => void {
 
     const form = el('form', 'hsr-vauth-form');
 
-    form.appendChild(
-      createInputRow({
-        id: 'hsr-signup-phone',
-        label: 'Số điện thoại (Tên đăng nhập)',
-        type: 'tel',
-        value: phoneSignUpVal,
-        placeholder: 'Ví dụ: 0912345678',
-        autoComplete: 'tel',
-        iconName: 'phone',
-        disabled: isBusy,
-        onInput: (val) => {
-          phoneSignUpVal = val;
-        },
-      })
-    );
+    if (isZaloProvider) {
+      form.appendChild(
+        createInputRow({
+          id: 'hsr-signup-phone',
+          label: 'Số điện thoại',
+          type: 'tel',
+          value: phoneSignUpVal,
+          placeholder: 'Ví dụ: 0912345678',
+          autoComplete: 'tel',
+          iconName: 'phone',
+          disabled: isBusy,
+          onInput: (val) => {
+            phoneSignUpVal = val;
+          },
+        })
+      );
+    }
 
     form.appendChild(
       createInputRow({
@@ -716,14 +727,14 @@ export function mountAuthView(options: MountAuthViewOptions): () => void {
           headers: { 'Content-Type': 'application/json' },
           credentials: 'same-origin',
           body: JSON.stringify({
-            phone: phoneSignUpVal,
+            ...(isZaloProvider ? { phone: phoneSignUpVal } : {}),
             password: passwordSignUpVal,
             confirmPassword: confirmPasswordVal,
           }),
         });
         const data = (await res.json()) as {
           status?: string;
-          phone?: string;
+          username?: string;
           tokenHash?: string;
           error?: string;
         };
@@ -741,7 +752,7 @@ export function mountAuthView(options: MountAuthViewOptions): () => void {
 
         loadingAction = 'none';
         activeTab = 'signin';
-        phoneSignInVal = data.phone || phoneSignUpVal;
+        phoneSignInVal = data.username || phoneSignUpVal;
         notice = {
           kind: 'success',
           text: `Đã tạo tài khoản thành công với tên đăng nhập ${phoneSignInVal}. Vui lòng đăng nhập.`,
@@ -837,12 +848,15 @@ export function mountAuthView(options: MountAuthViewOptions): () => void {
       document.title = `${headingText} — Mô hình Cảnh báo An toàn Đường sắt`;
 
       if (isCreatePassword) {
+        const isZalo = pendingProfile?.provider === 'zalo';
         main.appendChild(el('h1', 'hsr-vauth-title', headingText));
         main.appendChild(
           el(
             'p',
             'hsr-vauth-subtitle',
-            'Nhập số điện thoại làm tên đăng nhập và tạo mật khẩu cho tài khoản mới.'
+            isZalo
+              ? 'Nhập số điện thoại và tạo mật khẩu cho tài khoản mới.'
+              : 'Tài khoản sử dụng Gmail đã xác thực làm tên đăng nhập. Hãy tạo mật khẩu mới.'
           )
         );
       } else {

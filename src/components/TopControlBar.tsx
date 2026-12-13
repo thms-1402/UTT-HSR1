@@ -3,6 +3,7 @@ import {
   ApiOutlined,
   CaretRightOutlined,
   LogoutOutlined,
+  MailOutlined,
   MoonOutlined,
   MutedOutlined,
   PauseOutlined,
@@ -37,6 +38,7 @@ interface TopControlBarProps {
   onReset: () => void;
   onToggleAudio: () => void;
   onOpenHardware: () => void;
+  onOpenTickets: () => void;
   currentUser: AuthenticatedUserProfile | null;
   signingOut: boolean;
   onSignOut: () => void;
@@ -52,6 +54,7 @@ export const TopControlBar: React.FC<TopControlBarProps> = React.memo(({
   onReset,
   onToggleAudio,
   onOpenHardware,
+  onOpenTickets,
   currentUser,
   signingOut,
   onSignOut,
@@ -116,6 +119,14 @@ export const TopControlBar: React.FC<TopControlBarProps> = React.memo(({
                 type={serialConnected ? 'primary' : 'default'}
                 aria-label={t.actions.hardwareLink}
                 onClick={onOpenHardware}
+              />
+            </Tooltip>
+
+            <Tooltip title={t.actions.mailbox}>
+              <Button
+                icon={<MailOutlined />}
+                aria-label={t.actions.mailbox}
+                onClick={onOpenTickets}
               />
             </Tooltip>
           </Space>

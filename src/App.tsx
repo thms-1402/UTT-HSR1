@@ -9,6 +9,7 @@ import { EventLogPanel } from './components/EventLogPanel';
 import { HardwareDrawer } from './components/HardwareDrawer';
 import { LoadingScreen } from './components/LoadingScreen';
 import { SimulationHudPanel } from './components/SimulationHudPanel';
+import { TicketPage } from './components/TicketPage';
 import { TopControlBar } from './components/TopControlBar';
 import { TrackSchematicPanel } from './components/TrackSchematicPanel';
 import {
@@ -171,6 +172,7 @@ interface DashboardContentProps {
   isDark: boolean;
   onThemeChange: (dark: boolean) => void;
   onChartReady: () => void;
+  onOpenTickets: () => void;
   currentUser: AuthenticatedUserProfile | null;
   signingOut: boolean;
   onSignOut: () => void;
@@ -180,6 +182,7 @@ const DashboardContent: React.FC<DashboardContentProps> = ({
   isDark,
   onThemeChange,
   onChartReady,
+  onOpenTickets,
   currentUser,
   signingOut,
   onSignOut,
@@ -833,6 +836,7 @@ const DashboardContent: React.FC<DashboardContentProps> = ({
         onReset={handleReset}
         onToggleAudio={handleToggleAudio}
         onOpenHardware={handleOpenHardware}
+        onOpenTickets={onOpenTickets}
         currentUser={currentUser}
         signingOut={signingOut}
         onSignOut={onSignOut}
@@ -969,7 +973,7 @@ class RootErrorBoundary extends Component<
   }
 }
 
-type AppRouteMode = 'app' | 'auth' | 'callback';
+type AppRouteMode = 'app' | 'auth' | 'callback' | 'ticket';
 
 function resolveRouteMode(pathname: string): AppRouteMode {
   if (pathname === '/auth/callback' || pathname.startsWith('/auth/callback/')) {
@@ -977,6 +981,9 @@ function resolveRouteMode(pathname: string): AppRouteMode {
   }
   if (pathname === '/auth' || pathname.startsWith('/auth/')) {
     return 'auth';
+  }
+  if (pathname === '/ticket' || pathname.startsWith('/ticket/')) {
+    return 'ticket';
   }
   return 'app';
 }
@@ -1067,7 +1074,7 @@ export function App() {
   useEffect(() => {
     if (authStatus === 'checking') return;
 
-    if (authStatus === 'signed_out' && routeMode === 'app') {
+    if (authStatus === 'signed_out' && (routeMode === 'app' || routeMode === 'ticket')) {
       window.history.replaceState(null, '', '/auth');
       setRouteMode('auth');
       return;
@@ -1079,6 +1086,17 @@ export function App() {
       document.title = 'Mô hình Cảnh báo An toàn Đường sắt Tốc độ cao';
     }
   }, [authStatus, routeMode]);
+
+  const handleOpenTickets = useCallback(() => {
+    window.history.pushState(null, '', '/ticket');
+    setRouteMode('ticket');
+  }, []);
+
+  const handleBackToApp = useCallback(() => {
+    window.history.pushState(null, '', '/');
+    setRouteMode('app');
+    document.title = 'Mô hình Cảnh báo An toàn Đường sắt Tốc độ cao';
+  }, []);
 
   const handleAuthenticated = useCallback(() => {
     setAssetsReady(false);
@@ -1234,6 +1252,25 @@ export function App() {
     );
   }
 
+  if (routeMode === 'ticket') {
+    return (
+      <ConfigProvider theme={themeConfig} locale={viVN}>
+        <AntdApp>
+          <RootErrorBoundary onError={handleBoundaryError}>
+            <TicketPage
+              isDark={isDark}
+              onThemeChange={setIsDark}
+              currentUser={currentUser}
+              signingOut={signingOut}
+              onSignOut={handleSignOut}
+              onBackToApp={handleBackToApp}
+            />
+          </RootErrorBoundary>
+        </AntdApp>
+      </ConfigProvider>
+    );
+  }
+
   return (
     <ConfigProvider theme={themeConfig} locale={viVN}>
       <AntdApp>
@@ -1253,6 +1290,7 @@ export function App() {
               isDark={isDark}
               onThemeChange={setIsDark}
               onChartReady={handleChartReady}
+              onOpenTickets={handleOpenTickets}
               currentUser={currentUser}
               signingOut={signingOut}
               onSignOut={handleSignOut}

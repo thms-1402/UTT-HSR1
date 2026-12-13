@@ -1,20 +1,23 @@
-import { defineConfig, loadEnv, type Plugin } from 'vite';
+import { defineConfig, loadEnv, type Plugin, type ViteDevServer } from 'vite';
 import react from '@vitejs/plugin-react';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 
 const API_ROUTE_MAP: Record<string, string> = {
-  '/oauth/start': '/api/auth/oauth/start.ts',
-  '/oauth/callback': '/api/auth/oauth/callback.ts',
-  '/oauth/pending': '/api/auth/oauth/pending.ts',
-  '/signup-complete': '/api/auth/signup-complete.ts',
-  '/login-password': '/api/auth/login-password.ts',
-  '/logout': '/api/auth/logout.ts',
+  '/api/auth/oauth/start': '/api/auth/oauth/start.ts',
+  '/api/auth/oauth/callback': '/api/auth/oauth/callback.ts',
+  '/api/auth/oauth/pending': '/api/auth/oauth/pending.ts',
+  '/api/auth/signup-complete': '/api/auth/signup-complete.ts',
+  '/api/auth/login-password': '/api/auth/login-password.ts',
+  '/api/auth/logout': '/api/auth/logout.ts',
+  '/api/tickets': '/api/tickets/index.ts',
+  '/api/tickets/reply': '/api/tickets/reply.ts',
+  '/api/tickets/status': '/api/tickets/status.ts',
 };
 
-function devAuthApiPlugin(): Plugin {
+function devApiPlugin(): Plugin {
   return {
-    name: 'dev-auth-api-middleware',
-    configureServer(server) {
+    name: 'dev-api-middleware',
+    configureServer(server: ViteDevServer) {
       const env = loadEnv(server.config.mode, process.cwd(), '');
       for (const [key, value] of Object.entries(env)) {
         if (!process.env[key]) {
@@ -23,8 +26,7 @@ function devAuthApiPlugin(): Plugin {
       }
 
       server.middlewares.use(
-        '/api/auth',
-        async (req: IncomingMessage, res: ServerResponse, next) => {
+        async (req: IncomingMessage, res: ServerResponse, next: () => void) => {
           const urlPath = (req.url || '/').split('?')[0];
           const modulePath = API_ROUTE_MAP[urlPath];
           if (!modulePath) {
@@ -61,5 +63,5 @@ function devAuthApiPlugin(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [react(), devAuthApiPlugin()],
+  plugins: [react(), devApiPlugin()],
 });

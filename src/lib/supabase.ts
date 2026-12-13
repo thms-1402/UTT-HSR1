@@ -15,8 +15,12 @@ export const supabase = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
   },
 });
 
+export type UserRole = 'normal' | 'admin';
+
 export interface AuthenticatedUserProfile {
   id: string;
+  username: string;
+  role: UserRole;
   phone: string;
   fullName: string;
   avatarUrl: string;
@@ -25,19 +29,26 @@ export interface AuthenticatedUserProfile {
   zaloId: string;
 }
 
-export function extractUserProfile(user: User): AuthenticatedUserProfile {
+export function extractUserProfile(user: User, dbRole?: UserRole | null): AuthenticatedUserProfile {
   const userMeta = (user.user_metadata || {}) as Record<string, unknown>;
   const appMeta = (user.app_metadata || {}) as Record<string, unknown>;
 
   const phone = String(userMeta.phone || appMeta.phone || '');
   const googleEmail = String(userMeta.google_email || appMeta.google_email || '');
+  const username = String(
+    appMeta.username || userMeta.username || phone || googleEmail || user.email || ''
+  );
   const fullName = String(userMeta.full_name || googleEmail || phone || 'Tài khoản');
   const avatarUrl = String(userMeta.avatar_url || '');
   const googleId = String(userMeta.google_id || appMeta.google_id || '');
   const zaloId = String(userMeta.zalo_id || appMeta.zalo_id || '');
+  const appRole: UserRole = String(appMeta.role || '') === 'admin' ? 'admin' : 'normal';
+  const role: UserRole = dbRole === 'admin' || appRole === 'admin' ? 'admin' : 'normal';
 
   return {
     id: user.id,
+    username,
+    role,
     phone,
     fullName,
     avatarUrl,
@@ -60,7 +71,27 @@ export async function verifySupabaseSession(): Promise<AuthenticatedUserProfile 
     return null;
   }
 
-  return extractUserProfile(userData.user);
+  let dbRole: UserRole | null = null;
+  try {
+    const { data: row } = await supabase
+      .from('users')
+      .select('role')
+      .eq('id', userData.user.id)
+      .maybeSingle();
+    if (row?.role === 'admin' || row?.role === 'normal') {
+      dbRole = row.role;
+    }
+  } catch {
+    // Table may not exist yet before supabase/schema.sql is applied
+  }
+
+  return extractUserProfile(userData.user, dbRole);
+}
+
+/** Returns the active Supabase access token for authenticated backend API calls. */
+export async function getAccessToken(): Promise<string | null> {
+  const { data } = await supabase.auth.getSession();
+  return data.session?.access_token || null;
 }
 
 /** Establishes a Supabase client session from a backend-generated magiclink token hash. */

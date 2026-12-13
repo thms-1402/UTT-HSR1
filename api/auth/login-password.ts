@@ -19,12 +19,39 @@ export default async function handler(
 
   try {
     const config = getServerConfig();
-    const body = await readJsonBody<{ phone?: string; password?: string }>(req);
+    const body = await readJsonBody<{
+      identifier?: string;
+      phone?: string;
+      password?: string;
+    }>(req);
 
-    const phoneInfo = normalizePhoneNumber(typeof body.phone === 'string' ? body.phone : '');
-    if (!phoneInfo.valid) {
-      sendJson(res, 400, { error: phoneInfo.error || 'Số điện thoại không hợp lệ.' });
+    const rawIdentifier =
+      typeof body.identifier === 'string'
+        ? body.identifier.trim()
+        : typeof body.phone === 'string'
+          ? body.phone.trim()
+          : '';
+
+    if (!rawIdentifier) {
+      sendJson(res, 400, { error: 'Vui lòng nhập số điện thoại hoặc Gmail.' });
       return;
+    }
+
+    let loginEmail = '';
+    if (rawIdentifier.includes('@')) {
+      const normalizedEmail = rawIdentifier.toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+        sendJson(res, 400, { error: 'Địa chỉ email/Gmail không hợp lệ.' });
+        return;
+      }
+      loginEmail = normalizedEmail;
+    } else {
+      const phoneInfo = normalizePhoneNumber(rawIdentifier);
+      if (!phoneInfo.valid) {
+        sendJson(res, 400, { error: phoneInfo.error || 'Số điện thoại không hợp lệ.' });
+        return;
+      }
+      loginEmail = phoneInfo.syntheticEmail;
     }
 
     const password = typeof body.password === 'string' ? body.password : '';
@@ -35,13 +62,13 @@ export default async function handler(
 
     const supabasePublic = getSupabasePublic(config);
     const { data, error } = await supabasePublic.auth.signInWithPassword({
-      email: phoneInfo.syntheticEmail,
+      email: loginEmail,
       password,
     });
 
     if (error || !data?.session) {
       sendJson(res, 401, {
-        error: 'Số điện thoại hoặc mật khẩu không chính xác.',
+        error: 'Thông tin đăng nhập hoặc mật khẩu không chính xác.',
       });
       return;
     }

@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createClient, type SupabaseClient, type User } from '@supabase/supabase-js';
 
 export type OAuthProvider = 'google' | 'zalo';
+export type UserRole = 'normal' | 'admin';
 
 export const COOKIE_PKCE = 'hsr_oauth_pkce';
 export const COOKIE_SIGNUP = 'hsr_oauth_signup';
@@ -340,4 +341,120 @@ export function timingSafeEqualStr(a: string, b: string): boolean {
   const bufB = Buffer.from(b, 'utf8');
   if (bufA.length !== bufB.length) return false;
   return crypto.timingSafeEqual(bufA, bufB);
+}
+
+export function isMissingSchemaError(err: { code?: string; message?: string } | null | undefined): boolean {
+  if (!err) return false;
+  const code = String(err.code || '');
+  const msg = String(err.message || '').toLowerCase();
+  return (
+    code === '42P01' ||
+    code === 'PGRST205' ||
+    msg.includes('does not exist') ||
+    msg.includes('schema cache')
+  );
+}
+
+export function resolveUserRoleFromAuthUser(user: User): UserRole {
+  return String(user.app_metadata?.role || '') === 'admin' ? 'admin' : 'normal';
+}
+
+export function resolveUsernameFromAuthUser(user: User): string {
+  const appMeta = (user.app_metadata || {}) as Record<string, unknown>;
+  const userMeta = (user.user_metadata || {}) as Record<string, unknown>;
+  return String(
+    appMeta.username ||
+      userMeta.username ||
+      appMeta.phone ||
+      userMeta.phone ||
+      appMeta.google_email ||
+      userMeta.google_email ||
+      user.email ||
+      user.id
+  );
+}
+
+export async function syncPublicUserRow(
+  adminClient: SupabaseClient,
+  user: User
+): Promise<void> {
+  try {
+    const appMeta = (user.app_metadata || {}) as Record<string, unknown>;
+    const userMeta = (user.user_metadata || {}) as Record<string, unknown>;
+    const role = resolveUserRoleFromAuthUser(user);
+    const provider: OAuthProvider = String(appMeta.provider || '') === 'zalo' ? 'zalo' : 'google';
+    const username = resolveUsernameFromAuthUser(user);
+
+    // Preserve an existing admin promotion in public.users if present
+    const { data: existing, error: selErr } = await adminClient
+      .from('users')
+      .select('role')
+      .eq('id', user.id)
+      .maybeSingle();
+
+    if (selErr && isMissingSchemaError(selErr)) {
+      return;
+    }
+
+    const effectiveRole: UserRole =
+      existing?.role === 'admin' || role === 'admin' ? 'admin' : 'normal';
+
+    await adminClient.from('users').upsert(
+      {
+        id: user.id,
+        username,
+        role: effectiveRole,
+        auth_provider: provider,
+        full_name: String(userMeta.full_name || ''),
+        avatar_url: String(userMeta.avatar_url || ''),
+        phone: String(appMeta.phone || userMeta.phone || ''),
+        email: String(appMeta.google_email || userMeta.google_email || (user.email || '')),
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // Best-effort sync; do not block authentication if schema.sql is not yet applied
+  }
+}
+
+export interface AuthenticatedRequestContext {
+  user: User;
+  role: UserRole;
+  username: string;
+  fullName: string;
+}
+
+export async function authenticateRequestUser(
+  req: IncomingMessage,
+  adminClient: SupabaseClient
+): Promise<AuthenticatedRequestContext | null> {
+  const authHeader = String(req.headers.authorization || '');
+  const match = /^Bearer\s+(.+)$/i.exec(authHeader);
+  const token = match?.[1]?.trim() || '';
+  if (!token) return null;
+
+  const { data, error } = await adminClient.auth.getUser(token);
+  if (error || !data?.user) return null;
+
+  const user = data.user;
+  let role = resolveUserRoleFromAuthUser(user);
+  let username = resolveUsernameFromAuthUser(user);
+
+  const { data: profileRow, error: profileErr } = await adminClient
+    .from('users')
+    .select('role, username')
+    .eq('id', user.id)
+    .maybeSingle();
+
+  if (!profileErr && profileRow) {
+    if (profileRow.role === 'admin') role = 'admin';
+    if (profileRow.username) username = String(profileRow.username);
+  } else if (profileErr && !isMissingSchemaError(profileErr)) {
+    // Ignore transient profile read error and rely on app_metadata
+  }
+
+  const userMeta = (user.user_metadata || {}) as Record<string, unknown>;
+  const fullName = String(userMeta.full_name || username || 'Người dùng');
+
+  return { user, role, username, fullName };
 }

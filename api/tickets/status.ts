@@ -1,0 +1,91 @@
+import type { ServerResponse } from 'node:http';
+import {
+  authenticateRequestUser,
+  getServerConfig,
+  getSupabaseAdmin,
+  isMissingSchemaError,
+  readJsonBody,
+  sendJson,
+  type VercelRequestLike,
+} from '../_lib/authHelpers.js';
+
+const VALID_STATUSES = new Set(['open', 'in_progress', 'answered', 'closed']);
+
+export default async function handler(
+  req: VercelRequestLike,
+  res: ServerResponse
+): Promise<void> {
+  if (req.method !== 'POST') {
+    sendJson(res, 405, { error: 'Phương thức không được hỗ trợ.' });
+    return;
+  }
+
+  try {
+    const config = getServerConfig();
+    const supabaseAdmin = getSupabaseAdmin(config);
+    const ctx = await authenticateRequestUser(req, supabaseAdmin);
+
+    if (!ctx) {
+      sendJson(res, 401, { error: 'Vui lòng đăng nhập để cập nhật trạng thái.' });
+      return;
+    }
+
+    const body = await readJsonBody<{ ticketId?: string; status?: string }>(req);
+    const ticketId = typeof body.ticketId === 'string' ? body.ticketId.trim() : '';
+    const status = typeof body.status === 'string' ? body.status.trim() : '';
+
+    if (!ticketId || !VALID_STATUSES.has(status)) {
+      sendJson(res, 400, { error: 'Tham số trạng thái không hợp lệ.' });
+      return;
+    }
+
+    const { data: ticket, error: ticketErr } = await supabaseAdmin
+      .from('support_tickets')
+      .select('id, user_id')
+      .eq('id', ticketId)
+      .maybeSingle();
+
+    if (ticketErr) {
+      if (isMissingSchemaError(ticketErr)) {
+        sendJson(res, 503, {
+          code: 'SCHEMA_NOT_INITIALIZED',
+          error: 'Bảng dữ liệu ticket chưa được tạo trên Supabase (supabase/schema.sql).',
+        });
+        return;
+      }
+      sendJson(res, 500, { error: `Không tìm thấy yêu cầu: ${ticketErr.message}` });
+      return;
+    }
+
+    if (!ticket) {
+      sendJson(res, 404, { error: 'Yêu cầu hỗ trợ không tồn tại.' });
+      return;
+    }
+
+    if (ctx.role !== 'admin') {
+      if (ticket.user_id !== ctx.user.id) {
+        sendJson(res, 403, { error: 'Bạn không có quyền cập nhật yêu cầu này.' });
+        return;
+      }
+      if (status !== 'closed' && status !== 'open') {
+        sendJson(res, 403, { error: 'Chỉ quản trị viên mới có quyền đặt trạng thái này.' });
+        return;
+      }
+    }
+
+    const { error: updateErr } = await supabaseAdmin
+      .from('support_tickets')
+      .update({ status, updated_at: new Date().toISOString() })
+      .eq('id', ticket.id);
+
+    if (updateErr) {
+      sendJson(res, 500, { error: `Không thể cập nhật trạng thái: ${updateErr.message}` });
+      return;
+    }
+
+    sendJson(res, 200, { ok: true, status });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Lỗi cập nhật trạng thái yêu cầu.';
+    sendJson(res, 500, { error: message });
+  }
+}

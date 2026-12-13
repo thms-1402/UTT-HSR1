@@ -15,6 +15,7 @@ import {
   sealPayload,
   sendJson,
   serializeCookie,
+  syncPublicUserRow,
   timingSafeEqualStr,
   unsealPayload,
   type OAuthProvider,
@@ -256,15 +257,19 @@ export default async function handler(
       }
 
       const metaField = provider === 'google' ? 'google_id' : 'zalo_id';
-      await supabaseAdmin.auth.admin.updateUserById(existingUser.id, {
-        user_metadata: {
-          ...(existingUser.user_metadata || {}),
-          full_name: profile.name,
-          avatar_url: profile.avatar,
-          [metaField]: profile.providerId,
-          ...(profile.email ? { google_email: profile.email } : {}),
-        },
-      });
+      const { data: updatedUser } = await supabaseAdmin.auth.admin.updateUserById(
+        existingUser.id,
+        {
+          user_metadata: {
+            ...(existingUser.user_metadata || {}),
+            full_name: profile.name,
+            avatar_url: profile.avatar,
+            [metaField]: profile.providerId,
+            ...(profile.email ? { google_email: profile.email } : {}),
+          },
+        }
+      );
+      await syncPublicUserRow(supabaseAdmin, updatedUser?.user || existingUser);
 
       const { data: linkData, error: linkErr } = await supabaseAdmin.auth.admin.generateLink({
         type: 'magiclink',
