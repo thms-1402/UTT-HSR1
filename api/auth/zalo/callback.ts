@@ -108,18 +108,36 @@ export default async function handler(
       return;
     }
 
-    // Retrieve basic Zalo user profile (id, name, picture)
-    const profileRes = await fetch(
-      'https://graph.zalo.me/v2.0/me?fields=id,name,picture',
-      {
-        method: 'GET',
-        headers: {
-          access_token: tokenJson.access_token,
-        },
-      }
-    );
+    // Retrieve basic Zalo user profile (id, name, picture), optionally via a Vietnam-hosted relay
+    const profileRes = config.zaloProfileRelayUrl
+      ? await fetch(config.zaloProfileRelayUrl, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(config.zaloRelaySecret
+              ? { 'x-relay-secret': config.zaloRelaySecret }
+              : {}),
+          },
+          body: JSON.stringify({ access_token: tokenJson.access_token }),
+        })
+      : await fetch('https://graph.zalo.me/v2.0/me?fields=id,name,picture', {
+          method: 'GET',
+          headers: {
+            access_token: tokenJson.access_token,
+          },
+        });
 
-    const profileJson = (await profileRes.json()) as ZaloProfileResponse;
+    const rawProfileText = await profileRes.text();
+    let profileJson: ZaloProfileResponse;
+    try {
+      profileJson = JSON.parse(rawProfileText) as ZaloProfileResponse;
+    } catch {
+      sendJson(res, 502, {
+        error: `Phản hồi không hợp lệ từ dịch vụ lấy thông tin Zalo (HTTP ${profileRes.status}).`,
+      });
+      return;
+    }
+
     if (!profileRes.ok || !profileJson.id || (profileJson.error && profileJson.error !== 0)) {
       sendJson(res, 400, {
         error: `Không lấy được thông tin tài khoản Zalo: ${profileJson.message || 'Lỗi không xác định'}`,

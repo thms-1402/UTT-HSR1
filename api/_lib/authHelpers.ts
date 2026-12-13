@@ -15,6 +15,8 @@ export interface ServerAuthConfig {
   zaloAppId: string;
   zaloAppSecret: string;
   zaloRedirectUri: string;
+  zaloProfileRelayUrl: string;
+  zaloRelaySecret: string;
   cookieSecret: string;
 }
 
@@ -32,6 +34,8 @@ export function getServerConfig(): ServerAuthConfig {
   const zaloAppSecret = process.env.ZALO_APP_SECRET || '';
   const zaloRedirectUri =
     process.env.ZALO_REDIRECT_URI || 'https://utt-hsr1.vercel.app/auth/callback';
+  const zaloProfileRelayUrl = (process.env.ZALO_PROFILE_RELAY_URL || '').trim();
+  const zaloRelaySecret = (process.env.ZALO_RELAY_SECRET || '').trim();
 
   if (!supabaseSecretKey) {
     throw new Error('Thiếu biến môi trường SUPABASE_SECRET_KEY trên máy chủ.');
@@ -50,6 +54,8 @@ export function getServerConfig(): ServerAuthConfig {
     zaloAppId,
     zaloAppSecret,
     zaloRedirectUri,
+    zaloProfileRelayUrl,
+    zaloRelaySecret,
     cookieSecret,
   };
 }
