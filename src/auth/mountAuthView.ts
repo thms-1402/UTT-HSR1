@@ -379,7 +379,6 @@ export function mountAuthView(options: MountAuthViewOptions): () => void {
     img.src = logoColourised;
     img.alt = 'Logo UTT';
     brand.appendChild(img);
-    brand.appendChild(el('span', undefined, 'UTT HSR'));
     inner.appendChild(brand);
 
     header.appendChild(inner);
@@ -421,31 +420,6 @@ export function mountAuthView(options: MountAuthViewOptions): () => void {
     row.appendChild(signInTabBtn);
     row.appendChild(signUpTabBtn);
     return row;
-  };
-
-  const renderFooter = (): HTMLElement => {
-    const footer = el('footer', 'hsr-vauth-footer');
-    const line1 = el('p', undefined, '© Trường Đại học Công nghệ Giao thông Vận tải (UTT)');
-    const line2 = el('p');
-    line2.appendChild(
-      document.createTextNode('Hệ thống Mô phỏng Cảnh báo An toàn Đường sắt — Xác thực qua ')
-    );
-
-    const zaloLink = el('a', undefined, 'Zalo OAuth v4');
-    zaloLink.href = 'https://developers.zalo.me/docs/social-api/tham-khao/user-access-token-v4';
-    zaloLink.target = '_blank';
-    zaloLink.rel = 'noreferrer';
-
-    line2.appendChild(zaloLink);
-    line2.appendChild(document.createTextNode(' & '));
-
-    const sbText = el('span', undefined, 'Supabase');
-    line2.appendChild(sbText);
-    line2.appendChild(document.createTextNode('.'));
-
-    footer.appendChild(line1);
-    footer.appendChild(line2);
-    return footer;
   };
 
   const renderSignInPanel = (panel: HTMLElement) => {
@@ -567,18 +541,6 @@ export function mountAuthView(options: MountAuthViewOptions): () => void {
       void startZaloOAuth('signin');
     });
     panel.appendChild(zaloBtn);
-
-    const hint = el('p', 'hsr-vauth-hint');
-    hint.appendChild(
-      document.createTextNode('Chỉ áp dụng cho tài khoản Zalo đã đăng ký. Chưa có tài khoản? ')
-    );
-    const goSignup = el('button', 'hsr-vauth-link-btn', 'Đăng ký ngay');
-    goSignup.type = 'button';
-    goSignup.addEventListener('click', () => {
-      void switchTab('signup');
-    });
-    hint.appendChild(goSignup);
-    panel.appendChild(hint);
   };
 
   const renderSignUpZaloStep = (panel: HTMLElement) => {
@@ -609,16 +571,6 @@ export function mountAuthView(options: MountAuthViewOptions): () => void {
       void startZaloOAuth('signup');
     });
     panel.appendChild(zaloBtn);
-
-    const hint = el('p', 'hsr-vauth-hint');
-    hint.appendChild(document.createTextNode('Đã có tài khoản? '));
-    const goSignin = el('button', 'hsr-vauth-link-btn', 'Đăng nhập');
-    goSignin.type = 'button';
-    goSignin.addEventListener('click', () => {
-      void switchTab('signin');
-    });
-    hint.appendChild(goSignin);
-    panel.appendChild(hint);
   };
 
   const renderCreatePasswordStep = (panel: HTMLElement) => {
@@ -859,18 +811,16 @@ export function mountAuthView(options: MountAuthViewOptions): () => void {
           : 'Đăng nhập';
       document.title = `${headingText} — Mô hình Cảnh báo An toàn Đường sắt`;
 
-      main.appendChild(el('h1', 'hsr-vauth-title', headingText));
-      main.appendChild(
-        el(
-          'p',
-          'hsr-vauth-subtitle',
-          isCreatePassword
-            ? 'Nhập số điện thoại làm tên đăng nhập và tạo mật khẩu cho tài khoản mới.'
-            : 'Mô hình Cảnh báo An toàn Chạy tàu Đường sắt Tốc độ cao.'
-        )
-      );
-
-      if (!isCreatePassword) {
+      if (isCreatePassword) {
+        main.appendChild(el('h1', 'hsr-vauth-title', headingText));
+        main.appendChild(
+          el(
+            'p',
+            'hsr-vauth-subtitle',
+            'Nhập số điện thoại làm tên đăng nhập và tạo mật khẩu cho tài khoản mới.'
+          )
+        );
+      } else {
         main.appendChild(renderTabsRow());
       }
 
@@ -891,7 +841,6 @@ export function mountAuthView(options: MountAuthViewOptions): () => void {
     }
 
     rootEl.appendChild(main);
-    rootEl.appendChild(renderFooter());
     container.appendChild(rootEl);
   };
 

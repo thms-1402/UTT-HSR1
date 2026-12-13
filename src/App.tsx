@@ -1223,7 +1223,7 @@ export function App() {
           justifyContent: 'center',
           gap: 12,
           background: '#ffffff',
-          fontFamily: "'Be Vietnam Pro', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
+          fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif",
           color: '#555555',
           fontSize: 14,
         }}
