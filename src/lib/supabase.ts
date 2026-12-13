@@ -10,6 +10,9 @@ export interface AuthenticatedUserProfile {
   googleId: string;
   googleEmail: string;
   zaloId: string;
+  isTemporary?: boolean;
+  createdAt?: string;
+  lastActiveAt?: string;
 }
 
 const LEGACY_SUPABASE_LOCALSTORAGE_KEY = 'sb-dgxkiqgaevpkscconyvc-auth-token';

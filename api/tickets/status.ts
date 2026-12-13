@@ -6,6 +6,7 @@ import {
   isMissingSchemaError,
   readJsonBody,
   sendJson,
+  updateSupportTicketSafely,
   type VercelRequestLike,
 } from '../_lib/authHelpers.js';
 import { resolveAppSession } from '../_lib/sessionStore.js';
@@ -53,7 +54,7 @@ export default async function handler(
       if (isMissingSchemaError(ticketErr)) {
         sendJson(res, 503, {
           code: 'SCHEMA_NOT_INITIALIZED',
-          error: 'Bảng dữ liệu ticket chưa được tạo trên Supabase (supabase/schema.sql).',
+          error: 'Dịch vụ hòm thư hỗ trợ hiện chưa sẵn sàng. Vui lòng thử lại sau.',
         });
         return;
       }
@@ -77,17 +78,24 @@ export default async function handler(
       }
     }
 
-    const { error: updateErr } = await supabaseAdmin
-      .from('support_tickets')
-      .update({ status, updated_at: new Date().toISOString() })
-      .eq('id', ticket.id);
+    const markAdmin = ctx.role === 'admin';
+    const { error: updateErr } = await updateSupportTicketSafely(
+      supabaseAdmin,
+      ticket.id,
+      { status },
+      markAdmin
+    );
 
     if (updateErr) {
       sendJson(res, 500, { error: `Không thể cập nhật trạng thái: ${updateErr.message}` });
       return;
     }
 
-    sendJson(res, 200, { ok: true, status });
+    sendJson(res, 200, {
+      ok: true,
+      status,
+      ...(markAdmin ? { adminTouched: true } : {}),
+    });
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Lỗi cập nhật trạng thái yêu cầu.';
     sendJson(res, 500, { error: message });

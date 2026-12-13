@@ -51,7 +51,6 @@ export const VI_TEXT = {
   } as Record<SignalAspect, string>,
   obstacleTypes: {
     tree: 'Cây',
-    bus: 'Xe buýt',
     rock: 'Đá',
   } as Record<ObstacleType, string>,
   actions: {

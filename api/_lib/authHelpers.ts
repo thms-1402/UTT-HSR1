@@ -84,7 +84,7 @@ export function getServerConfig(): ServerAuthConfig {
 
 export function assertCookieSecret(config: ServerAuthConfig): void {
   if (!config.supabaseSecretKey && !process.env.AUTH_COOKIE_SECRET) {
-    throw new Error('Thiếu biến môi trường SUPABASE_SECRET_KEY trên máy chủ.');
+    throw new Error('Máy chủ xác thực chưa được cấu hình đầy đủ.');
   }
 }
 
@@ -102,7 +102,7 @@ export function assertProviderConfig(
 
 export function getSupabaseAdmin(config: ServerAuthConfig): SupabaseClient {
   if (!config.supabaseSecretKey) {
-    throw new Error('Thiếu biến môi trường SUPABASE_SECRET_KEY trên máy chủ.');
+    throw new Error('Máy chủ dữ liệu chưa được cấu hình đầy đủ.');
   }
   return createClient(config.supabaseUrl, config.supabaseSecretKey, {
     auth: {
@@ -337,7 +337,7 @@ export async function findUserByProviderId(
   while (true) {
     const { data, error } = await adminClient.auth.admin.listUsers({ page, perPage });
     if (error) {
-      throw new Error(`Lỗi truy vấn người dùng Supabase: ${error.message}`);
+      throw new Error(`Lỗi truy vấn tài khoản người dùng: ${error.message}`);
     }
     const users = data?.users || [];
     const match = users.find((u) => String(u.app_metadata?.[metaField] ?? '') === providerId);
@@ -394,7 +394,7 @@ export async function findConflictingUserByContact(
   while (true) {
     const { data, error } = await adminClient.auth.admin.listUsers({ page, perPage });
     if (error) {
-      throw new Error(`Lỗi truy vấn người dùng Supabase: ${error.message}`);
+      throw new Error(`Lỗi truy vấn tài khoản người dùng: ${error.message}`);
     }
     const users = data?.users || [];
     const match = users.find((u) => {
@@ -462,45 +462,75 @@ export function resolveUsernameFromAuthUser(user: User): string {
 
 export async function syncPublicUserRow(
   adminClient: SupabaseClient,
-  user: User
-): Promise<UserRole> {
+  user: User,
+  opts?: { avatarUrlOverride?: string; clearAvatar?: boolean; forceRole?: UserRole }
+): Promise<{ role: UserRole; avatarUrl: string }> {
   const appMeta = (user.app_metadata || {}) as Record<string, unknown>;
   const userMeta = (user.user_metadata || {}) as Record<string, unknown>;
   const authRole = resolveUserRoleFromAuthUser(user);
   const provider = resolveUserProviderFromAuthUser(user);
   const username = resolveUsernameFromAuthUser(user);
 
+  const metaAvatar = String(userMeta.avatar_url || '');
+
   try {
     const { data: existing, error: selErr } = await adminClient
       .from('users')
-      .select('role')
+      .select('role, avatar_url')
       .eq('id', user.id)
       .maybeSingle();
 
     if (selErr && isMissingSchemaError(selErr)) {
-      return authRole;
+      return {
+        role: opts?.forceRole || authRole,
+        avatarUrl: opts?.clearAvatar
+          ? ''
+          : opts?.avatarUrlOverride !== undefined
+            ? opts.avatarUrlOverride
+            : metaAvatar,
+      };
     }
 
     const effectiveRole: UserRole =
-      existing?.role === 'admin' || authRole === 'admin' ? 'admin' : 'normal';
+      opts?.forceRole ||
+      (existing?.role === 'admin' || authRole === 'admin' ? 'admin' : 'normal');
 
-    await adminClient.from('users').upsert(
+    const existingAvatar = String(existing?.avatar_url || '');
+    const avatarUrlToSave = opts?.clearAvatar
+      ? ''
+      : opts?.avatarUrlOverride !== undefined
+        ? opts.avatarUrlOverride
+        : existingAvatar.startsWith('data:image/') || userMeta.custom_avatar
+          ? existingAvatar || metaAvatar
+          : metaAvatar || existingAvatar;
+
+    const baseRow = {
+      id: user.id,
+      username,
+      role: effectiveRole,
+      auth_provider: provider,
+      full_name: String(userMeta.full_name || ''),
+      avatar_url: avatarUrlToSave,
+      phone: String(appMeta.phone || userMeta.phone || ''),
+      email: String(appMeta.google_email || userMeta.google_email || user.email || ''),
+    };
+
+    const { error: upErr } = await adminClient.from('users').upsert(
       {
-        id: user.id,
-        username,
-        role: effectiveRole,
-        auth_provider: provider,
-        full_name: String(userMeta.full_name || ''),
-        avatar_url: String(userMeta.avatar_url || ''),
-        phone: String(appMeta.phone || userMeta.phone || ''),
-        email: String(appMeta.google_email || userMeta.google_email || user.email || ''),
+        ...baseRow,
+        is_temporary: Boolean(appMeta.is_temporary),
+        disabled_at: appMeta.is_disabled ? new Date().toISOString() : null,
       },
       { onConflict: 'id' }
     );
 
-    return effectiveRole;
+    if (upErr && isMissingSchemaError(upErr)) {
+      await adminClient.from('users').upsert(baseRow, { onConflict: 'id' });
+    }
+
+    return { role: effectiveRole, avatarUrl: avatarUrlToSave };
   } catch {
-    return authRole;
+    return { role: opts?.forceRole || authRole, avatarUrl: metaAvatar };
   }
 }
 
@@ -516,7 +546,7 @@ export async function issueSupabaseSessionForEmail(
 
   if (linkErr || !linkData?.properties?.hashed_token) {
     throw new Error(
-      `Không thể tạo phiên đăng nhập Supabase: ${linkErr?.message || 'Thiếu token xác thực.'}`
+      `Không thể tạo phiên đăng nhập: ${linkErr?.message || 'Thiếu token xác thực.'}`
     );
   }
 
@@ -528,7 +558,7 @@ export async function issueSupabaseSessionForEmail(
 
   if (otpErr || !otpData?.session || !otpData?.user) {
     throw new Error(
-      `Không thể kích hoạt phiên Supabase: ${otpErr?.message || 'Lỗi xác thực.'}`
+      `Không thể kích hoạt phiên đăng nhập: ${otpErr?.message || 'Lỗi xác thực.'}`
     );
   }
 
@@ -537,4 +567,52 @@ export async function issueSupabaseSessionForEmail(
     accessToken: otpData.session.access_token,
     refreshToken: otpData.session.refresh_token,
   };
+}
+
+export async function isTicketAdminTouched(
+  adminClient: SupabaseClient,
+  ticketRow: { id: string; status?: unknown; admin_touched?: unknown }
+): Promise<boolean> {
+  if (
+    Boolean(ticketRow.admin_touched) ||
+    ticketRow.status === 'in_progress' ||
+    ticketRow.status === 'answered'
+  ) {
+    return true;
+  }
+  const { data: adminReplies } = await adminClient
+    .from('ticket_replies')
+    .select('id')
+    .eq('ticket_id', ticketRow.id)
+    .eq('author_role', 'admin')
+    .limit(1);
+  return Boolean(adminReplies && adminReplies.length > 0);
+}
+
+export async function updateSupportTicketSafely(
+  adminClient: SupabaseClient,
+  ticketId: string,
+  payload: Record<string, unknown>,
+  markAdminTouched: boolean
+) {
+  const base = {
+    ...payload,
+    updated_at: new Date().toISOString(),
+  };
+  let result = await adminClient
+    .from('support_tickets')
+    .update(markAdminTouched ? { ...base, admin_touched: true } : base)
+    .eq('id', ticketId)
+    .select('*')
+    .single();
+
+  if (result.error && markAdminTouched && isMissingSchemaError(result.error)) {
+    result = await adminClient
+      .from('support_tickets')
+      .update(base)
+      .eq('id', ticketId)
+      .select('*')
+      .single();
+  }
+  return result;
 }

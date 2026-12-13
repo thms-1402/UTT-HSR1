@@ -18,6 +18,14 @@ import {
   type VercelRequestLike,
 } from '../_lib/authHelpers.js';
 import { createAppSession } from '../_lib/sessionStore.js';
+import {
+  computeTempSessionTtlSeconds,
+  countActiveUserSessions,
+  getTempAccountForUser,
+  isUserDisabled,
+  markTempAccountActivated,
+  validateTempAccountAccess,
+} from '../_lib/tempAccountHelpers.js';
 
 async function resolveFallbackAuthEmail(
   adminClient: SupabaseClient,
@@ -26,6 +34,9 @@ async function resolveFallbackAuthEmail(
   displayPhone: string,
   canonicalDigits: string
 ): Promise<string | null> {
+  const normalizedUsername = rawIdentifier.trim();
+  const normalizedUsernameLower = normalizedUsername.toLowerCase();
+
   // 1. Check public.users table first
   try {
     const query = normalizedEmail
@@ -35,14 +46,21 @@ async function resolveFallbackAuthEmail(
           .or(`email.ilike.${normalizedEmail},username.ilike.${normalizedEmail}`)
           .limit(1)
           .maybeSingle()
-      : adminClient
-          .from('users')
-          .select('id')
-          .or(
-            `username.eq.${displayPhone},phone.eq.${displayPhone},username.eq.${rawIdentifier},phone.eq.${rawIdentifier}`
-          )
-          .limit(1)
-          .maybeSingle();
+      : displayPhone
+        ? adminClient
+            .from('users')
+            .select('id')
+            .or(
+              `username.eq.${displayPhone},phone.eq.${displayPhone},username.eq.${normalizedUsername},phone.eq.${normalizedUsername}`
+            )
+            .limit(1)
+            .maybeSingle()
+        : adminClient
+            .from('users')
+            .select('id')
+            .ilike('username', normalizedUsername)
+            .limit(1)
+            .maybeSingle();
 
     const { data: userRow, error: userErr } = await query;
     if (!userErr && userRow?.id) {
@@ -55,7 +73,7 @@ async function resolveFallbackAuthEmail(
     // Fall through to auth.users metadata lookup
   }
 
-  // 2. Fallback scan auth.users metadata (handles legacy google_email/phone accounts)
+  // 2. Fallback scan auth.users metadata (handles legacy google_email/phone & username accounts)
   let page = 1;
   const perPage = 1000;
   while (true) {
@@ -76,12 +94,20 @@ async function resolveFallbackAuthEmail(
           String(appMeta.username || '').toLowerCase() === normalizedEmail
         );
       }
+      if (displayPhone) {
+        return (
+          String(appMeta.phone_canonical || '') === canonicalDigits ||
+          String(appMeta.phone || '') === displayPhone ||
+          String(userMeta.phone || '') === displayPhone ||
+          String(appMeta.username || '') === displayPhone ||
+          String(userMeta.username || '') === displayPhone
+        );
+      }
       return (
-        String(appMeta.phone_canonical || '') === canonicalDigits ||
-        String(appMeta.phone || '') === displayPhone ||
-        String(userMeta.phone || '') === displayPhone ||
-        String(appMeta.username || '') === displayPhone ||
-        String(userMeta.username || '') === displayPhone
+        String(appMeta.username || '').toLowerCase() === normalizedUsernameLower ||
+        String(userMeta.username || '').toLowerCase() === normalizedUsernameLower ||
+        String(u.email || '').toLowerCase() ===
+          `temp_${normalizedUsernameLower.replace(/[^a-z0-9._-]/g, '_')}@utt-hsr1.vercel.app`
       );
     });
     if (match?.email) return match.email;
@@ -117,7 +143,7 @@ export default async function handler(
           : '';
 
     if (!rawIdentifier) {
-      sendJson(res, 400, { error: 'Vui lòng nhập số điện thoại hoặc Gmail.' });
+      sendJson(res, 400, { error: 'Vui lòng nhập số điện thoại, Gmail hoặc tên đăng nhập.' });
       return;
     }
 
@@ -135,13 +161,18 @@ export default async function handler(
       candidateEmail = normalizedEmail;
     } else {
       const phoneInfo = normalizePhoneNumber(rawIdentifier);
-      if (!phoneInfo.valid) {
-        sendJson(res, 400, { error: phoneInfo.error || 'Số điện thoại không hợp lệ.' });
-        return;
+      if (phoneInfo.valid) {
+        displayPhone = phoneInfo.displayPhone;
+        canonicalDigits = phoneInfo.canonicalDigits;
+        candidateEmail = phoneInfo.syntheticEmail;
+      } else {
+        const sanitizedUser = rawIdentifier.trim().toLowerCase().replace(/[^a-z0-9._-]/g, '_');
+        if (!sanitizedUser) {
+          sendJson(res, 400, { error: 'Tên đăng nhập không hợp lệ.' });
+          return;
+        }
+        candidateEmail = `temp_${sanitizedUser}@utt-hsr1.vercel.app`;
       }
-      displayPhone = phoneInfo.displayPhone;
-      canonicalDigits = phoneInfo.canonicalDigits;
-      candidateEmail = phoneInfo.syntheticEmail;
     }
 
     const password = typeof body.password === 'string' ? body.password : '';
@@ -182,12 +213,45 @@ export default async function handler(
       return;
     }
 
+    if (isUserDisabled(data.user)) {
+      sendJson(res, 403, { error: 'Tài khoản này đã bị quản trị viên vô hiệu hóa.' });
+      return;
+    }
+
+    let sessionTtlSeconds: number | undefined;
+    const tempRecord = await getTempAccountForUser(supabaseAdmin, data.user);
+    if (tempRecord) {
+      const validity = validateTempAccountAccess(tempRecord);
+      if (!validity.ok) {
+        sendJson(res, 403, { error: validity.reason });
+        return;
+      }
+
+      if (tempRecord.advancedSecurity) {
+        const activeSessions = await countActiveUserSessions(supabaseAdmin, data.user.id);
+        if (activeSessions >= tempRecord.maxSessions) {
+          sendJson(res, 403, {
+            error: `Tài khoản tạm thời đã đạt giới hạn tối đa ${tempRecord.maxSessions} phiên đang hoạt động.`,
+          });
+          return;
+        }
+      }
+
+      const activatedRecord = await markTempAccountActivated(
+        supabaseAdmin,
+        data.user,
+        tempRecord
+      );
+      sessionTtlSeconds = computeTempSessionTtlSeconds(activatedRecord);
+    }
+
     await syncPublicUserRow(supabaseAdmin, data.user);
 
     const sessionCookie = await createAppSession(req, supabaseAdmin, config, {
       userId: data.user.id,
       accessToken: data.session.access_token,
       refreshToken: data.session.refresh_token,
+      ttlSeconds: sessionTtlSeconds,
     });
 
     appendSetCookies(res, [

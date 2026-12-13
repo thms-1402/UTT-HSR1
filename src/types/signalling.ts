@@ -4,7 +4,7 @@ export type TrackId = 1 | 2;
 
 export type ObstacleTrack = TrackId | 'both';
 
-export type ObstacleType = 'tree' | 'bus' | 'rock';
+export type ObstacleType = 'tree' | 'rock';
 
 export type BrakeMode = 'none' | 'service' | 'emergency';
 

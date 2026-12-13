@@ -58,6 +58,7 @@ interface CallbackResult {
     | 'already_registered'
     | 'link_conflict';
   provider?: OAuthProvider;
+  redirectTo?: string;
   accessToken?: string;
   profile?: PendingOAuthProfile;
   error?: string;
@@ -166,9 +167,11 @@ export function mountAuthView(options: MountAuthViewOptions): () => void {
   let pendingProfile: PendingOAuthProfile | null = null;
   let pendingLinkOffer: PendingLinkOffer | null = null;
   let callbackIsLinkConflict = false;
+  let callbackReturnTo = '';
   let linkChoice: 'yes' | 'no' | null = null;
   let linkPhoneVal = '';
   let notice: NoticeState | null = null;
+  const queryTempToken = (search.get('temp_token') || '').trim();
   let loadingAction:
     | 'none'
     | 'password'
@@ -176,7 +179,7 @@ export function mountAuthView(options: MountAuthViewOptions): () => void {
     | 'oauth-zalo'
     | 'signup-complete'
     | 'link-skip'
-    | 'callback' = mode === 'callback' ? 'callback' : 'none';
+    | 'callback' = mode === 'callback' || Boolean(queryTempToken) ? 'callback' : 'none';
 
   // Read initial redirect notice if navigated from callback
   const queryError = search.get('error');
@@ -201,6 +204,11 @@ export function mountAuthView(options: MountAuthViewOptions): () => void {
       notice = {
         kind: 'info',
         text: `Tài khoản ${queryProviderLabel} này đã được đăng ký trước đó. Vui lòng đăng nhập bên dưới.`,
+      };
+    } else if (queryTempToken) {
+      notice = {
+        kind: 'info',
+        text: 'Đang kiểm tra và kích hoạt phiên tài khoản tạm thời...',
       };
     }
   }
@@ -565,10 +573,10 @@ export function mountAuthView(options: MountAuthViewOptions): () => void {
     form.appendChild(
       createInputRow({
         id: 'hsr-signin-identifier',
-        label: 'Số điện thoại hoặc Gmail',
+        label: 'Số điện thoại, Gmail hoặc tên đăng nhập',
         type: 'text',
         value: phoneSignInVal,
-        placeholder: '0912345678 hoặc ten@gmail.com',
+        placeholder: '0912345678, ten@gmail.com hoặc temp-...',
         autoComplete: 'username',
         iconName: 'idcard',
         disabled: isBusy,
@@ -1048,20 +1056,28 @@ export function mountAuthView(options: MountAuthViewOptions): () => void {
       panel.appendChild(renderNotice(notice));
       const row = el('div', 'hsr-vauth-btn-row');
       if (callbackIsLinkConflict) {
-        const backToLink = el('button', 'hsr-vauth-btn', 'Quay lại tích hợp');
+        const backToLink = el(
+          'button',
+          'hsr-vauth-btn',
+          callbackReturnTo ? 'Quay lại ứng dụng' : 'Quay lại tích hợp'
+        );
         backToLink.type = 'button';
         backToLink.addEventListener('click', () => {
-          window.location.assign('/auth?tab=signup&step=link-account');
+          window.location.assign(
+            callbackReturnTo || '/auth?tab=signup&step=link-account'
+          );
         });
         row.appendChild(backToLink);
       }
 
-      const backSignin = el('button', 'hsr-vauth-btn', 'Về trang Đăng nhập');
-      backSignin.type = 'button';
-      backSignin.addEventListener('click', () => {
-        window.location.assign('/auth?tab=signin');
-      });
-      row.appendChild(backSignin);
+      if (!callbackReturnTo) {
+        const backSignin = el('button', 'hsr-vauth-btn', 'Về trang Đăng nhập');
+        backSignin.type = 'button';
+        backSignin.addEventListener('click', () => {
+          window.location.assign('/auth?tab=signin');
+        });
+        row.appendChild(backSignin);
+      }
 
       if (!callbackIsLinkConflict) {
         const goSignup = el('button', 'hsr-vauth-btn', 'Chuyển sang Đăng ký');
@@ -1078,7 +1094,7 @@ export function mountAuthView(options: MountAuthViewOptions): () => void {
       mountSpin(spinSlot, 'large');
       box.appendChild(spinSlot);
       box.appendChild(
-        el('p', 'hsr-vauth-hint', 'Đang kiểm tra tài khoản và đồng bộ với Supabase...')
+        el('p', 'hsr-vauth-hint', 'Đang kiểm tra và xác thực thông tin tài khoản...')
       );
       panel.appendChild(box);
     }
@@ -1191,7 +1207,11 @@ export function mountAuthView(options: MountAuthViewOptions): () => void {
           if (result.status === 'authenticated' && result.accessToken) {
             setInMemoryAccessToken(result.accessToken);
             if (!destroyed) {
-              onAuthenticated();
+              if (result.redirectTo === '/tickets' || result.redirectTo === '/') {
+                window.location.replace(result.redirectTo);
+              } else {
+                onAuthenticated();
+              }
             }
             return;
           }
@@ -1219,6 +1239,7 @@ export function mountAuthView(options: MountAuthViewOptions): () => void {
 
           if (result.status === 'link_conflict') {
             callbackIsLinkConflict = true;
+            callbackReturnTo = result.redirectTo || '';
             throw new Error(
               result.error || 'Tài khoản liên kết đã được sử dụng. Vui lòng thử tài khoản khác.'
             );
@@ -1236,6 +1257,37 @@ export function mountAuthView(options: MountAuthViewOptions): () => void {
         }
       })();
     }
+  } else if (mode === 'auth' && queryTempToken) {
+    void (async () => {
+      try {
+        const res = await fetch('/api/auth/temp-session', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'same-origin',
+          body: JSON.stringify({ token: queryTempToken }),
+        });
+        const data = (await res.json().catch(() => ({}))) as {
+          status?: string;
+          error?: string;
+        };
+        if (destroyed) return;
+        if (!res.ok || data.status !== 'authenticated') {
+          throw new Error(data.error || 'Không thể kích hoạt phiên tài khoản tạm thời.');
+        }
+        onAuthenticated();
+      } catch (err) {
+        if (destroyed) return;
+        loadingAction = 'none';
+        notice = {
+          kind: 'error',
+          text:
+            err instanceof Error
+              ? err.message
+              : 'Liên kết phiên tài khoản tạm thời không hợp lệ hoặc đã hết hạn.',
+        };
+        render();
+      }
+    })();
   } else if (activeTab === 'signup' && signupStep === 'create-password') {
     void checkPendingSignup(false);
   } else if (activeTab === 'signup' && signupStep === 'link-account') {

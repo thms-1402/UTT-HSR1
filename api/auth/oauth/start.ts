@@ -14,7 +14,11 @@ import {
   type OAuthProvider,
   type VercelRequestLike,
 } from '../../_lib/authHelpers.js';
-import { createOAuthPkceFlow, readOAuthLinkFlow } from '../../_lib/sessionStore.js';
+import {
+  createOAuthPkceFlow,
+  readOAuthLinkFlow,
+  resolveAppSession,
+} from '../../_lib/sessionStore.js';
 
 export default async function handler(
   req: VercelRequestLike,
@@ -33,6 +37,7 @@ export default async function handler(
       provider?: string;
       intent?: string;
       phone?: string;
+      returnTo?: string;
     }>(req);
     const provider: OAuthProvider = body.provider === 'zalo' ? 'zalo' : 'google';
     const intent: OAuthIntent =
@@ -43,31 +48,56 @@ export default async function handler(
     const supabaseAdmin = getSupabaseAdmin(config);
     let linkUserId: string | undefined;
     let linkPhone = '';
+    let linkReturnTo = '';
 
     if (intent === 'link') {
       const pendingLink = await readOAuthLinkFlow(req, supabaseAdmin, config);
-      if (!pendingLink) {
-        sendJson(res, 401, {
-          error: 'Phiên tích hợp tài khoản đã hết hạn. Vui lòng đăng nhập bằng tài khoản vừa tạo.',
-        });
-        return;
+      if (pendingLink) {
+        if (pendingLink.targetProvider !== provider) {
+          sendJson(res, 400, {
+            error: 'Nhà cung cấp tích hợp không khớp với tài khoản đã đăng ký.',
+          });
+          return;
+        }
+        linkUserId = pendingLink.userId;
+      } else {
+        const activeSession = await resolveAppSession(req, supabaseAdmin, config);
+        if (!activeSession) {
+          sendJson(res, 401, {
+            error: 'Phiên tích hợp tài khoản đã hết hạn. Vui lòng đăng nhập lại.',
+          });
+          return;
+        }
+        if (activeSession.isTemporary) {
+          sendJson(res, 403, {
+            error: 'Tài khoản tạm thời không hỗ trợ tích hợp Google hoặc Zalo.',
+          });
+          return;
+        }
+        if (
+          (provider === 'google' && activeSession.googleId) ||
+          (provider === 'zalo' && activeSession.zaloId)
+        ) {
+          sendJson(res, 400, {
+            error: `Tài khoản này đã tích hợp ${provider === 'google' ? 'Google' : 'Zalo'} trước đó.`,
+          });
+          return;
+        }
+        linkUserId = activeSession.user.id;
+        linkReturnTo =
+          body.returnTo === '/tickets' || body.returnTo === '/ticket'
+            ? '/tickets'
+            : '/';
       }
-      if (pendingLink.targetProvider !== provider) {
-        sendJson(res, 400, {
-          error: 'Nhà cung cấp tích hợp không khớp với tài khoản đã đăng ký.',
-        });
-        return;
-      }
-      linkUserId = pendingLink.userId;
 
-      if (provider === 'zalo') {
+      if (provider === 'zalo' && linkUserId) {
         const phoneInfo = normalizePhoneNumber(typeof body.phone === 'string' ? body.phone : '');
         if (!phoneInfo.valid) {
           sendJson(res, 400, { error: phoneInfo.error || 'Số điện thoại không hợp lệ.' });
           return;
         }
         const conflict = await findConflictingUserByContact(supabaseAdmin, {
-          excludeUserId: pendingLink.userId,
+          excludeUserId: linkUserId,
           displayPhone: phoneInfo.displayPhone,
           canonicalDigits: phoneInfo.canonicalDigits,
         });
@@ -89,6 +119,7 @@ export default async function handler(
       intent,
       userId: linkUserId,
       phone: linkPhone,
+      returnTo: linkReturnTo,
     });
 
     appendSetCookies(res, [pkceCookie]);

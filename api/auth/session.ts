@@ -48,6 +48,9 @@ export default async function handler(
         googleId: ctx.googleId,
         googleEmail: ctx.email,
         zaloId: ctx.zaloId,
+        isTemporary: ctx.isTemporary,
+        createdAt: ctx.user.created_at || '',
+        lastActiveAt: ctx.user.last_sign_in_at || '',
       },
     });
   } catch (err) {

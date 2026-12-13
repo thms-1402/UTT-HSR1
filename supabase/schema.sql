@@ -13,11 +13,56 @@ create table if not exists public.users (
   avatar_url text not null default '',
   phone text not null default '',
   email text not null default '',
+  is_temporary boolean not null default false,
+  disabled_at timestamptz,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
 
+alter table public.users add column if not exists is_temporary boolean not null default false;
+alter table public.users add column if not exists disabled_at timestamptz;
+
 create index if not exists idx_public_users_role on public.users (role);
+
+-- 1b. Temporary account groups (bulk schedule control for activation & expiration)
+create table if not exists public.temporary_account_groups (
+  id uuid primary key default gen_random_uuid(),
+  name text not null,
+  activation_at timestamptz,
+  expires_at timestamptz not null,
+  note text not null default '',
+  created_by uuid references auth.users (id) on delete set null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+-- 1c. Temporary accounts with optional activation_at (blank = anytime before expires_at) and expiration
+create table if not exists public.temporary_accounts (
+  user_id uuid primary key references auth.users (id) on delete cascade,
+  group_id uuid references public.temporary_account_groups (id) on delete set null,
+  group_name text not null default '',
+  username text not null unique,
+  display_name text not null default '',
+  role text not null default 'normal' check (role in ('normal', 'admin')),
+  activation_at timestamptz,
+  expires_at timestamptz not null,
+  activated_at timestamptz,
+  advanced_security boolean not null default false,
+  max_sessions integer not null default 1 check (max_sessions >= 1),
+  session_ttl_minutes integer not null default 480 check (session_ttl_minutes >= 1),
+  is_revoked boolean not null default false,
+  note text not null default '',
+  created_by uuid references auth.users (id) on delete set null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+alter table public.temporary_accounts add column if not exists advanced_security boolean not null default false;
+alter table public.temporary_accounts add column if not exists group_id uuid references public.temporary_account_groups (id) on delete set null;
+alter table public.temporary_accounts add column if not exists group_name text not null default '';
+
+create index if not exists idx_temporary_accounts_expires_at on public.temporary_accounts (expires_at);
+create index if not exists idx_temporary_accounts_group_id on public.temporary_accounts (group_id);
 
 -- 2. Server-verified sessions stored in Supabase Database (no localStorage)
 create table if not exists public.app_sessions (
@@ -78,9 +123,12 @@ create table if not exists public.support_tickets (
   category text not null default 'technical' check (category in ('technical', 'account', 'simulation', 'other')),
   description text not null,
   status text not null default 'open' check (status in ('open', 'in_progress', 'answered', 'closed')),
+  admin_touched boolean not null default false,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+
+alter table public.support_tickets add column if not exists admin_touched boolean not null default false;
 
 create index if not exists idx_support_tickets_user_id on public.support_tickets (user_id, created_at desc);
 create index if not exists idx_support_tickets_status on public.support_tickets (status, created_at desc);
@@ -93,8 +141,11 @@ create table if not exists public.ticket_replies (
   author_name text not null,
   author_role text not null default 'normal' check (author_role in ('normal', 'admin')),
   message text not null,
-  created_at timestamptz not null default now()
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
 );
+
+alter table public.ticket_replies add column if not exists updated_at timestamptz not null default now();
 
 create index if not exists idx_ticket_replies_ticket_id on public.ticket_replies (ticket_id, created_at asc);
 
@@ -122,6 +173,16 @@ for each row execute function public.touch_updated_at();
 drop trigger if exists trg_support_tickets_updated_at on public.support_tickets;
 create trigger trg_support_tickets_updated_at
 before update on public.support_tickets
+for each row execute function public.touch_updated_at();
+
+drop trigger if exists trg_temporary_accounts_updated_at on public.temporary_accounts;
+create trigger trg_temporary_accounts_updated_at
+before update on public.temporary_accounts
+for each row execute function public.touch_updated_at();
+
+drop trigger if exists trg_temporary_account_groups_updated_at on public.temporary_account_groups;
+create trigger trg_temporary_account_groups_updated_at
+before update on public.temporary_account_groups
 for each row execute function public.touch_updated_at();
 
 -- 7. Sync new auth.users automatically into public.users
@@ -207,6 +268,8 @@ grant all privileges on table public.app_sessions to service_role;
 grant all privileges on table public.oauth_flows to service_role;
 grant all privileges on table public.support_tickets to service_role;
 grant all privileges on table public.ticket_replies to service_role;
+grant all privileges on table public.temporary_accounts to service_role;
+grant all privileges on table public.temporary_account_groups to service_role;
 
 grant select on table public.users to authenticated;
 grant select, insert, update on table public.support_tickets to authenticated;
@@ -219,6 +282,18 @@ alter table public.app_sessions enable row level security;
 alter table public.oauth_flows enable row level security;
 alter table public.support_tickets enable row level security;
 alter table public.ticket_replies enable row level security;
+alter table public.temporary_accounts enable row level security;
+alter table public.temporary_account_groups enable row level security;
+
+drop policy if exists "Admin read all temporary accounts" on public.temporary_accounts;
+create policy "Admin read all temporary accounts"
+on public.temporary_accounts for select
+using (public.is_admin());
+
+drop policy if exists "Admin read all temporary groups" on public.temporary_account_groups;
+create policy "Admin read all temporary groups"
+on public.temporary_account_groups for select
+using (public.is_admin());
 
 drop policy if exists "Users read own or admin all" on public.users;
 create policy "Users read own or admin all"

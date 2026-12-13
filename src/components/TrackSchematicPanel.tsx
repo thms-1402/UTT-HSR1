@@ -919,13 +919,6 @@ export const TrackSchematicPanel: React.FC<TrackSchematicPanelProps> = ({
                 transform={`rotate(${headingDeg})`}
               />
             )}
-            {obs.type === 'bus' && (
-              <g transform={`rotate(${headingDeg})`}>
-                <rect x={-9} y={-22} width={18} height={44} rx={4} fill="#f59e0b" stroke="#b45309" strokeWidth={1.3} />
-                <rect x={-6.5} y={-19} width={13} height={7} rx={1.5} fill="#e0f2fe" />
-                <rect x={-6.5} y={12} width={13} height={6} rx={1.5} fill="#e0f2fe" />
-              </g>
-            )}
             <g transform="translate(-52, 22)">
               <rect
                 width={104}
@@ -973,16 +966,6 @@ export const TrackSchematicPanel: React.FC<TrackSchematicPanelProps> = ({
                 stroke="#57534e"
                 strokeWidth={1.2}
               />
-            )}
-            {obs.type === 'bus' && (
-              <g>
-                <rect x={-9} y={-5.5} width={18} height={10} rx={2} fill="#f59e0b" stroke="#b45309" strokeWidth={1.1} />
-                <rect x={-7} y={-3.5} width={4} height={3.5} rx={0.5} fill="#e0f2fe" />
-                <rect x={-1.5} y={-3.5} width={4} height={3.5} rx={0.5} fill="#e0f2fe" />
-                <rect x={4} y={-3.5} width={3.5} height={3.5} rx={0.5} fill="#e0f2fe" />
-                <circle cx={-5} cy={5.5} r={1.8} fill="#1f2937" stroke="#e2e8f0" strokeWidth={0.7} />
-                <circle cx={5} cy={5.5} r={1.8} fill="#1f2937" stroke="#e2e8f0" strokeWidth={0.7} />
-              </g>
             )}
             <g transform="translate(-40, 14)">
               <rect

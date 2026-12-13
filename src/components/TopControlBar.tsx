@@ -2,6 +2,8 @@ import React from 'react';
 import {
   ApiOutlined,
   CaretRightOutlined,
+  ClockCircleOutlined,
+  EditOutlined,
   LogoutOutlined,
   MailOutlined,
   MoonOutlined,
@@ -10,16 +12,18 @@ import {
   ReloadOutlined,
   SoundOutlined,
   SunOutlined,
+  TeamOutlined,
   UserOutlined,
 } from '@ant-design/icons';
 import {
   Avatar,
   Button,
   Divider,
-  Segmented,
+  Dropdown,
   Space,
   Tooltip,
   Typography,
+  type MenuProps,
   theme,
 } from 'antd';
 import logoColourised from '../../logo_utt/colourised.webp';
@@ -39,6 +43,8 @@ interface TopControlBarProps {
   onToggleAudio: () => void;
   onOpenHardware: () => void;
   onOpenTickets: () => void;
+  onOpenAccounts?: (tab?: 'accounts' | 'temp') => void;
+  onOpenEditProfile: () => void;
   currentUser: AuthenticatedUserProfile | null;
   signingOut: boolean;
   onSignOut: () => void;
@@ -55,11 +61,71 @@ export const TopControlBar: React.FC<TopControlBarProps> = React.memo(({
   onToggleAudio,
   onOpenHardware,
   onOpenTickets,
+  onOpenAccounts,
+  onOpenEditProfile,
   currentUser,
   signingOut,
   onSignOut,
 }) => {
   const { token } = theme.useToken();
+
+  const displayName = currentUser?.fullName || currentUser?.username || 'Người dùng';
+  const avatarInitial = displayName.trim().charAt(0).toUpperCase() || 'U';
+
+  const accountMenuItems: MenuProps['items'] = [
+    {
+      key: 'identity',
+      icon: <UserOutlined />,
+      label: <span style={{ fontWeight: 500, color: token.colorText }}>{displayName}</span>,
+      disabled: true,
+      style: { cursor: 'default', opacity: 1 },
+    },
+    {
+      type: 'divider',
+    },
+    {
+      key: 'tickets',
+      icon: <MailOutlined />,
+      label: 'Hòm thư hỗ trợ',
+      onClick: onOpenTickets,
+    },
+    ...(currentUser?.role === 'admin' && onOpenAccounts
+      ? [
+          {
+            key: 'accounts',
+            icon: <TeamOutlined />,
+            label: 'Quản lý tài khoản',
+            onClick: () => onOpenAccounts('accounts'),
+          },
+          {
+            key: 'accounts-temp',
+            icon: <ClockCircleOutlined />,
+            label: 'Tài khoản tạm thời',
+            onClick: () => onOpenAccounts('temp'),
+          },
+        ]
+      : []),
+    {
+      key: 'profile',
+      icon: <EditOutlined />,
+      label: 'Chỉnh sửa hồ sơ',
+      onClick: onOpenEditProfile,
+    },
+    {
+      key: 'theme',
+      icon: isDark ? <SunOutlined /> : <MoonOutlined />,
+      label: isDark ? 'Chế độ sáng/ tối (Tối)' : 'Chế độ sáng/ tối (Sáng)',
+      onClick: () => onThemeChange(!isDark),
+    },
+    {
+      key: 'logout',
+      icon: <LogoutOutlined />,
+      label: signingOut ? 'Đang đăng xuất...' : t.auth.signOut,
+      danger: true,
+      disabled: signingOut,
+      onClick: onSignOut,
+    },
+  ];
 
   return (
     <header
@@ -131,50 +197,55 @@ export const TopControlBar: React.FC<TopControlBarProps> = React.memo(({
             </Tooltip>
           </Space>
 
-          <Segmented
-            value={isDark ? 'dark' : 'light'}
-            onChange={(val) => onThemeChange(val === 'dark')}
-            options={[
-              {
-                icon: <SunOutlined aria-label={t.themeLight} />,
-                value: 'light',
-                tooltip: t.themeLight,
-              },
-              {
-                icon: <MoonOutlined aria-label={t.themeDark} />,
-                value: 'dark',
-                tooltip: t.themeDark,
-              },
-            ]}
-          />
-
           {currentUser && (
-            <Space size={6} align="center">
-              <Tooltip
-                title={
-                  currentUser.phone
-                    ? `${currentUser.fullName} (${currentUser.phone})`
-                    : currentUser.fullName
-                }
+            <Dropdown
+              menu={{ items: accountMenuItems }}
+              trigger={['click']}
+              placement="bottomRight"
+            >
+              <button
+                type="button"
+                aria-label="Mở menu tài khoản"
+                style={{
+                  appearance: 'none',
+                  background: 'transparent',
+                  border: 0,
+                  padding: '4px 6px',
+                  borderRadius: 6,
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 8,
+                  color: token.colorText,
+                }}
               >
                 <Avatar
                   size={28}
                   src={currentUser.avatarUrl || undefined}
-                  icon={!currentUser.avatarUrl ? <UserOutlined /> : undefined}
-                  style={{ flexShrink: 0 }}
-                />
-              </Tooltip>
-              <Tooltip title={t.auth.signOut}>
-                <Button
-                  icon={<LogoutOutlined />}
-                  loading={signingOut}
-                  aria-label={t.auth.signOut}
-                  onClick={onSignOut}
+                  style={{
+                    flexShrink: 0,
+                    backgroundColor: '#7a7a7a',
+                    fontSize: 13,
+                    fontWeight: 600,
+                  }}
                 >
-                  {t.auth.signOut}
-                </Button>
-              </Tooltip>
-            </Space>
+                  {!currentUser.avatarUrl ? avatarInitial : null}
+                </Avatar>
+                <span
+                  style={{
+                    fontSize: 13.5,
+                    fontWeight: 500,
+                    color: token.colorText,
+                    whiteSpace: 'nowrap',
+                    maxWidth: 140,
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                  }}
+                >
+                  {displayName}
+                </span>
+              </button>
+            </Dropdown>
           )}
         </div>
       </div>

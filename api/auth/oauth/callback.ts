@@ -253,6 +253,7 @@ export default async function handler(
       }
 
       const metaField = provider === 'google' ? 'google_id' : 'zalo_id';
+      const prevUserMeta = (existingUser.user_metadata || {}) as Record<string, unknown>;
       const { data: updatedUser } = await supabaseAdmin.auth.admin.updateUserById(
         existingUser.id,
         {
@@ -262,9 +263,13 @@ export default async function handler(
             ...(profile.email ? { google_email: profile.email.toLowerCase() } : {}),
           },
           user_metadata: {
-            ...(existingUser.user_metadata || {}),
-            full_name: profile.name,
-            avatar_url: profile.avatar,
+            ...prevUserMeta,
+            full_name: prevUserMeta.custom_full_name
+              ? String(prevUserMeta.full_name || profile.name)
+              : profile.name,
+            avatar_url: prevUserMeta.custom_avatar
+              ? String(prevUserMeta.avatar_url || '')
+              : profile.avatar,
             [metaField]: profile.providerId,
             ...(profile.email ? { google_email: profile.email.toLowerCase() } : {}),
           },
@@ -303,10 +308,12 @@ export default async function handler(
     }
 
     if (pkce.intent === 'link') {
+      const linkRedirectTo = pkce.returnTo || '';
       if (!pkce.userId) {
         sendJson(res, 400, {
           status: 'link_conflict',
           provider,
+          redirectTo: linkRedirectTo,
           error: 'Thiếu thông tin tài khoản cần tích hợp. Vui lòng thử lại.',
         });
         return;
@@ -316,6 +323,7 @@ export default async function handler(
         sendJson(res, 409, {
           status: 'link_conflict',
           provider,
+          redirectTo: linkRedirectTo,
           error: `Tài khoản ${providerLabel} này đã được liên kết với một tài khoản khác.`,
         });
         return;
@@ -329,7 +337,8 @@ export default async function handler(
         sendJson(res, 404, {
           status: 'link_conflict',
           provider,
-          error: 'Không tìm thấy tài khoản vừa đăng ký để tích hợp.',
+          redirectTo: linkRedirectTo,
+          error: 'Không tìm thấy tài khoản để tích hợp.',
         });
         return;
       }
@@ -351,7 +360,9 @@ export default async function handler(
         ...prevUserMeta,
         [metaField]: profile.providerId,
         full_name: String(prevUserMeta.full_name || '') || profile.name,
-        avatar_url: String(prevUserMeta.avatar_url || '') || profile.avatar,
+        avatar_url: prevUserMeta.custom_avatar
+          ? String(prevUserMeta.avatar_url || '')
+          : String(prevUserMeta.avatar_url || '') || profile.avatar,
       };
 
       if (provider === 'google') {
@@ -360,6 +371,7 @@ export default async function handler(
           sendJson(res, 400, {
             status: 'link_conflict',
             provider,
+            redirectTo: linkRedirectTo,
             error: 'Không lấy được địa chỉ Gmail từ tài khoản Google.',
           });
           return;
@@ -372,6 +384,7 @@ export default async function handler(
           sendJson(res, 409, {
             status: 'link_conflict',
             provider,
+            redirectTo: linkRedirectTo,
             error: `Gmail ${googleEmail} đã thuộc về một tài khoản khác.`,
           });
           return;
@@ -384,6 +397,7 @@ export default async function handler(
           sendJson(res, 400, {
             status: 'link_conflict',
             provider,
+            redirectTo: linkRedirectTo,
             error: phoneInfo.error || 'Số điện thoại tích hợp Zalo không hợp lệ.',
           });
           return;
@@ -397,6 +411,7 @@ export default async function handler(
           sendJson(res, 409, {
             status: 'link_conflict',
             provider,
+            redirectTo: linkRedirectTo,
             error: `Số điện thoại ${phoneInfo.displayPhone} đã được sử dụng bởi một tài khoản khác.`,
           });
           return;
@@ -416,6 +431,7 @@ export default async function handler(
         sendJson(res, 500, {
           status: 'link_conflict',
           provider,
+          redirectTo: linkRedirectTo,
           error: `Không thể lưu thông tin tích hợp ${providerLabel}: ${updateErr.message}`,
         });
         return;
@@ -451,6 +467,7 @@ export default async function handler(
         status: 'authenticated',
         provider,
         linked: true,
+        redirectTo: linkRedirectTo,
         accessToken: sessionTokens.accessToken,
         email: targetUser.email,
       });

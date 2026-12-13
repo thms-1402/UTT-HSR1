@@ -17,9 +17,9 @@ import {
   getAlignmentLutPoints,
   getCrossoverGeometry,
   getTrackSampleAt,
-  isObstacleOnProjectedRoute,
   MODEL_LENGTH_M,
 } from '../engine/physics';
+import { buildObstacle3DPrimitives } from '../engine/obstacle3dMesh';
 import { buildTrackHardware3DPrimitives } from '../engine/trackHardware3dMesh';
 import { buildHsrTrain3DPrimitives } from '../engine/train3dMesh';
 import type { SignallingEvaluation, SimulationState, TrackId } from '../types/signalling';
@@ -1057,55 +1057,26 @@ const Topology3DScene: React.FC<Topology3DSceneProps> = ({
         lineWidth: 2.6,
       });
 
-      // 3. Vật cản 3D trên đường ray
-      curSim.obstacles.forEach((obs) => {
-        const s = getTrackSampleAt(obs.positionM);
-        const offM = obs.track === 'both' ? 0 : trackOffsetMeters(obs.track as TrackId);
-        const ox = s.x + s.nx * offM;
-        const oy = s.y + s.ny * offM;
-        const oz = s.elevationM + 0.78;
-        const onRoute = isObstacleOnProjectedRoute(curSim, obs);
-        const alertCol = onRoute ? '#ef4444' : '#f59e0b';
-
-        if (obs.type === 'tree') {
-          const pBase = project(toWorld(ox, oy, oz));
-          const pTip = project(toWorld(ox, oy, oz + 8.5));
-          const pL = project(toWorld(ox - s.nx * 10, oy - s.ny * 10, oz + 1.4));
-          const pR = project(toWorld(ox + s.nx * 10, oy + s.ny * 10, oz + 1.4));
-          primitives.push({
-            kind: 'poly',
-            pts: [pTip, pL, pR],
-            depth: Math.min(pTip.depth, pBase.depth) - 0.03,
-            fill: '#15803d',
-            stroke: alertCol,
-            lineWidth: 1.2,
-          });
-        } else {
-          const half = obs.track === 'both' ? 12 : 7;
-          const hTop = obs.type === 'bus' ? 5.6 : 4.5;
-          const b1 = project(toWorld(ox - s.nx * half, oy - s.ny * half, oz + hTop));
-          const b2 = project(toWorld(ox + s.nx * half, oy + s.ny * half, oz + hTop));
-          const tx = Math.cos(s.headingRad) * 9;
-          const ty = Math.sin(s.headingRad) * 9;
-          const b3 = project(toWorld(ox + tx + s.nx * half, oy + ty + s.ny * half, oz + hTop));
-          const b4 = project(toWorld(ox + tx - s.nx * half, oy + ty - s.ny * half, oz + hTop));
-          primitives.push({
-            kind: 'poly',
-            pts: [b1, b2, b3, b4],
-            depth: (b1.depth + b2.depth + b3.depth + b4.depth) * 0.25 - 0.03,
-            fill: obs.type === 'bus' ? '#f59e0b' : '#78716c',
-            stroke: alertCol,
-            lineWidth: 1.3,
-          });
-        }
-      });
-
-      // 4. Đoàn tàu cao tốc 3D khớp nối nhiều toa đúng tỷ lệ kích thước và độ cong mũi khí động học
       const cameraEyePos: Vec3 = {
         x: cameraRef.current.x,
         y: cameraRef.current.y,
         z: cameraRef.current.z,
       };
+
+      // 3. Vật cản 3D trên đường ray (cây đổ, đá lở — tỷ lệ đẳng hướng 1:1:1)
+      const obstaclePrimitives = buildObstacle3DPrimitives({
+        sim: curSim,
+        trackCenterOffsetM: TRACK_CENTER_OFFSET_M,
+        ballastDeckHalfM: BALLAST_DECK_HALF_M,
+        worldZScale: WORLD_Z_SCALE,
+        worldXyScale: WORLD_XY_SCALE,
+        toWorld,
+        project,
+        cameraEyePos,
+      });
+      primitives.push(...obstaclePrimitives);
+
+      // 4. Đoàn tàu cao tốc 3D khớp nối nhiều toa đúng tỷ lệ kích thước và độ cong mũi khí động học
       const hardwarePrimitives = buildTrackHardware3DPrimitives({
         blockSignals: curEval.blockSignals,
         triggeredSensors: curEval.triggeredSensors,

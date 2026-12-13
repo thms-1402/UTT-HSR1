@@ -66,10 +66,9 @@ interface RadialSectorSpec {
 }
 
 const SECTORS: RadialSectorSpec[] = [
-  { key: 'tree', startDeg: -45, endDeg: 45, midDeg: 0, tooltipPlacement: 'top' },
-  { key: 'rock', startDeg: 45, endDeg: 135, midDeg: 90, tooltipPlacement: 'right' },
-  { key: 'delete', startDeg: 135, endDeg: 225, midDeg: 180, tooltipPlacement: 'bottom' },
-  { key: 'bus', startDeg: 225, endDeg: 315, midDeg: 270, tooltipPlacement: 'left' },
+  { key: 'tree', startDeg: 240, endDeg: 360, midDeg: 300, tooltipPlacement: 'left' },
+  { key: 'rock', startDeg: 0, endDeg: 120, midDeg: 60, tooltipPlacement: 'right' },
+  { key: 'delete', startDeg: 120, endDeg: 240, midDeg: 180, tooltipPlacement: 'bottom' },
 ];
 
 function renderOptionIcon(key: RadialOptionKey, stroke: string) {
@@ -90,19 +89,6 @@ function renderOptionIcon(key: RadialOptionKey, stroke: string) {
           <g fill="none" stroke={stroke} strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round">
             <polygon points="-12,9 -9,-5 -1,-11 9,-4 12,9" />
             <polyline points="-4,-9 0,0 5,9" />
-          </g>
-        </svg>
-      );
-    case 'bus':
-      return (
-        <svg width={26} height={26} viewBox="-13 -13 26 26">
-          <g fill="none" stroke={stroke} strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round">
-            <rect x={-10.5} y={-7} width={21} height={12.5} rx={2.5} />
-            <line x1={-10.5} y1={0} x2={10.5} y2={0} />
-            <line x1={-3.5} y1={-7} x2={-3.5} y2={0} />
-            <line x1={3.5} y1={-7} x2={3.5} y2={0} />
-            <circle cx={-5.5} cy={7.5} r={2} />
-            <circle cx={5.5} cy={7.5} r={2} />
           </g>
         </svg>
       );
@@ -193,7 +179,6 @@ export const ObstacleRadialMenu: React.FC<ObstacleRadialMenuProps> = ({
 
   const labelMap: Record<RadialOptionKey, string> = {
     tree: t.obstacleTypes.tree,
-    bus: t.obstacleTypes.bus,
     rock: t.obstacleTypes.rock,
     delete: t.actions.removeSelectedObstacle,
   };

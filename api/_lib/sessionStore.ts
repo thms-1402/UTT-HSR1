@@ -22,6 +22,12 @@ import {
   type ServerAuthConfig,
   type UserRole,
 } from './authHelpers.js';
+import {
+  computeTempSessionTtlSeconds,
+  getTempAccountForUser,
+  isUserDisabled,
+  validateTempAccountAccess,
+} from './tempAccountHelpers.js';
 
 const SESSION_TTL_SECONDS = 7 * 24 * 60 * 60;
 const PKCE_TTL_SECONDS = 10 * 60;
@@ -45,6 +51,7 @@ interface PkceCookieEnvelope {
   intent?: OAuthIntent;
   userId?: string;
   phone?: string;
+  returnTo?: string;
   exp: number;
 }
 
@@ -75,6 +82,7 @@ export interface StoredPkceFlow {
   intent: OAuthIntent;
   userId?: string;
   phone?: string;
+  returnTo?: string;
 }
 
 export interface StoredSignupFlow {
@@ -106,6 +114,7 @@ export interface AuthenticatedSession {
   email: string;
   googleId: string;
   zaloId: string;
+  isTemporary: boolean;
   accessToken: string;
   refreshedCookieHeader?: string;
 }
@@ -130,9 +139,11 @@ export async function createAppSession(
     refreshToken: string;
     oauthProvider?: OAuthProvider;
     oauthAccessToken?: string;
+    ttlSeconds?: number;
   }
 ): Promise<string> {
-  const expiresAtIso = new Date(Date.now() + SESSION_TTL_SECONDS * 1000).toISOString();
+  const ttlSec = Math.max(30, Math.floor(params.ttlSeconds ?? SESSION_TTL_SECONDS));
+  const expiresAtIso = new Date(Date.now() + ttlSec * 1000).toISOString();
 
   const { data, error } = await adminClient
     .from('app_sessions')
@@ -149,10 +160,10 @@ export async function createAppSession(
 
   if (!error && data?.id) {
     const sealed = sealPayload(
-      { sid: String(data.id), exp: Date.now() + SESSION_TTL_SECONDS * 1000 },
+      { sid: String(data.id), exp: Date.now() + ttlSec * 1000 },
       config.cookieSecret
     );
-    return serializeCookie(req, COOKIE_SESSION_ID, sealed, SESSION_TTL_SECONDS);
+    return serializeCookie(req, COOKIE_SESSION_ID, sealed, ttlSec);
   }
 
   if (error && !isMissingSchemaError(error)) {
@@ -166,11 +177,11 @@ export async function createAppSession(
       refreshToken: params.refreshToken,
       oauthProvider: params.oauthProvider,
       oauthAccessToken: params.oauthAccessToken,
-      exp: Date.now() + SESSION_TTL_SECONDS * 1000,
+      exp: Date.now() + ttlSec * 1000,
     },
     config.cookieSecret
   );
-  return serializeCookie(req, COOKIE_SESSION_ID, sealedFallback, SESSION_TTL_SECONDS);
+  return serializeCookie(req, COOKIE_SESSION_ID, sealedFallback, ttlSec);
 }
 
 export async function resolveAppSession(
@@ -309,7 +320,38 @@ export async function resolveAppSession(
       if (dbUser.phone) phone = String(dbUser.phone);
       if (dbUser.email) email = String(dbUser.email);
     } else {
-      role = await syncPublicUserRow(adminClient, user);
+      const synced = await syncPublicUserRow(adminClient, user);
+      role = synced.role;
+      if (synced.avatarUrl) avatarUrl = synced.avatarUrl;
+    }
+  }
+
+  // Enforce disabled status and temporary account validity windows on every session check
+  if (isUserDisabled(user)) {
+    if (sessionId) {
+      await adminClient
+        .from('app_sessions')
+        .update({ revoked_at: new Date().toISOString() })
+        .eq('id', sessionId);
+    }
+    return null;
+  }
+
+  const tempRecord = await getTempAccountForUser(adminClient, user);
+  if (tempRecord) {
+    const tempCheck = validateTempAccountAccess(tempRecord);
+    if (!tempCheck.ok) {
+      if (sessionId) {
+        await adminClient
+          .from('app_sessions')
+          .update({ revoked_at: new Date().toISOString() })
+          .eq('id', sessionId);
+      }
+      return null;
+    }
+    if (sessionId && refreshedCookieHeader === undefined) {
+      // Keep session bounded by temp account's expires_at if refreshed
+      void computeTempSessionTtlSeconds(tempRecord);
     }
   }
 
@@ -324,6 +366,7 @@ export async function resolveAppSession(
     email,
     googleId: String(appMeta.google_id || userMeta.google_id || ''),
     zaloId: String(appMeta.zalo_id || userMeta.zalo_id || ''),
+    isTemporary: Boolean(tempRecord),
     accessToken,
     refreshedCookieHeader,
   };
@@ -436,6 +479,7 @@ export async function createOAuthPkceFlow(
       intent: flow.intent,
       user_id: flow.userId || null,
       phone: flow.phone || '',
+      name: flow.returnTo || '',
       expires_at: expiresAtIso,
     })
     .select('id')
@@ -473,7 +517,7 @@ export async function consumeOAuthPkceFlow(
   if (env.fid) {
     const { data, error } = await adminClient
       .from('oauth_flows')
-      .select('id, provider, state, code_verifier, intent, user_id, phone, expires_at, consumed_at')
+      .select('id, provider, state, code_verifier, intent, user_id, phone, name, expires_at, consumed_at')
       .eq('id', env.fid)
       .eq('flow_type', 'pkce')
       .maybeSingle();
@@ -499,6 +543,7 @@ export async function consumeOAuthPkceFlow(
         intent: parsedIntent,
         userId: data.user_id ? String(data.user_id) : undefined,
         phone: data.phone ? String(data.phone) : undefined,
+        returnTo: data.name ? String(data.name) : undefined,
       };
     }
   }
@@ -517,6 +562,7 @@ export async function consumeOAuthPkceFlow(
     intent: fallbackIntent,
     userId: env.userId,
     phone: env.phone,
+    returnTo: env.returnTo,
   };
 }
 

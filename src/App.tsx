@@ -4,14 +4,16 @@ import viVN from 'antd/locale/vi_VN';
 import logoColourised from '../logo_utt/colourised.webp';
 import logoWhite from '../logo_utt/White.webp';
 import { mountAuthView } from './auth/mountAuthView';
+import { AccountsManagementPage } from './components/AccountsManagementPage';
+import { AntdEditProfileModal } from './components/AntdEditProfileModal';
 import { ControlDeckPanel } from './components/ControlDeckPanel';
 import { EventLogPanel } from './components/EventLogPanel';
 import { HardwareDrawer } from './components/HardwareDrawer';
 import { LoadingScreen } from './components/LoadingScreen';
 import { SimulationHudPanel } from './components/SimulationHudPanel';
-import { TicketPage } from './components/TicketPage';
 import { TopControlBar } from './components/TopControlBar';
 import { TrackSchematicPanel } from './components/TrackSchematicPanel';
+import { mountTicketsView } from './ticket/mountTicketsView';
 import {
   signOutAll,
   verifySupabaseSession,
@@ -172,7 +174,9 @@ interface DashboardContentProps {
   onThemeChange: (dark: boolean) => void;
   onChartReady: () => void;
   onOpenTickets: () => void;
+  onOpenAccounts: (tab?: 'accounts' | 'temp') => void;
   currentUser: AuthenticatedUserProfile | null;
+  onProfileUpdated: (user: AuthenticatedUserProfile) => void;
   signingOut: boolean;
   onSignOut: () => void;
 }
@@ -182,13 +186,16 @@ const DashboardContent: React.FC<DashboardContentProps> = ({
   onThemeChange,
   onChartReady,
   onOpenTickets,
+  onOpenAccounts,
   currentUser,
+  onProfileUpdated,
   signingOut,
   onSignOut,
 }) => {
   const { message } = AntdApp.useApp();
   const { token } = theme.useToken();
   const t = VI_TEXT;
+  const [editProfileOpen, setEditProfileOpen] = useState(false);
 
   const [activeScenario, setActiveScenario] = useState<ScenarioId | null>(null);
   const [rawSim, setSim] = useState<SimulationState>(() => createIdleInitialState(false));
@@ -836,6 +843,10 @@ const DashboardContent: React.FC<DashboardContentProps> = ({
         onToggleAudio={handleToggleAudio}
         onOpenHardware={handleOpenHardware}
         onOpenTickets={onOpenTickets}
+        onOpenAccounts={onOpenAccounts}
+        onOpenEditProfile={() => {
+          setEditProfileOpen(true);
+        }}
         currentUser={currentUser}
         signingOut={signingOut}
         onSignOut={onSignOut}
@@ -914,6 +925,13 @@ const DashboardContent: React.FC<DashboardContentProps> = ({
         onConnectSerial={handleConnectSerial}
         onDisconnectSerial={handleDisconnectSerial}
       />
+
+      <AntdEditProfileModal
+        open={editProfileOpen}
+        currentUser={currentUser}
+        onClose={() => setEditProfileOpen(false)}
+        onProfileUpdated={onProfileUpdated}
+      />
     </Layout>
   );
 };
@@ -972,7 +990,7 @@ class RootErrorBoundary extends Component<
   }
 }
 
-type AppRouteMode = 'app' | 'auth' | 'callback' | 'ticket';
+type AppRouteMode = 'app' | 'auth' | 'callback' | 'ticket' | 'accounts' | 'accounts_temp';
 
 function resolveRouteMode(pathname: string): AppRouteMode {
   if (pathname === '/auth/callback' || pathname.startsWith('/auth/callback/')) {
@@ -981,7 +999,28 @@ function resolveRouteMode(pathname: string): AppRouteMode {
   if (pathname === '/auth' || pathname.startsWith('/auth/')) {
     return 'auth';
   }
-  if (pathname === '/ticket' || pathname.startsWith('/ticket/')) {
+  if (
+    pathname === '/accounts/temp' ||
+    pathname.startsWith('/accounts/temp/') ||
+    pathname === '/account/temp' ||
+    pathname.startsWith('/account/temp/')
+  ) {
+    return 'accounts_temp';
+  }
+  if (
+    pathname === '/accounts' ||
+    pathname.startsWith('/accounts/') ||
+    pathname === '/account' ||
+    pathname.startsWith('/account/')
+  ) {
+    return 'accounts';
+  }
+  if (
+    pathname === '/ticket' ||
+    pathname.startsWith('/ticket/') ||
+    pathname === '/tickets' ||
+    pathname.startsWith('/tickets/')
+  ) {
     return 'ticket';
   }
   return 'app';
@@ -1008,6 +1047,59 @@ const AuthRouteHost: React.FC<{
   return <div ref={hostRef} />;
 };
 
+const TicketsRouteHost: React.FC<{
+  currentUser: AuthenticatedUserProfile | null;
+  isDark: boolean;
+  onThemeChange: (dark: boolean) => void;
+  onProfileUpdated: (user: AuthenticatedUserProfile) => void;
+  onSignOut: () => void;
+  onBackToApp: () => void;
+  onOpenAccounts: () => void;
+  onUnauthorized: () => void;
+}> = ({
+  currentUser,
+  isDark,
+  onThemeChange,
+  onProfileUpdated,
+  onSignOut,
+  onBackToApp,
+  onOpenAccounts,
+  onUnauthorized,
+}) => {
+  const hostRef = useRef<HTMLDivElement | null>(null);
+  const onSignOutRef = useRef(onSignOut);
+  const onBackRef = useRef(onBackToApp);
+  const onAccountsRef = useRef(onOpenAccounts);
+  const onUnauthRef = useRef(onUnauthorized);
+  const onThemeRef = useRef(onThemeChange);
+  const onProfileRef = useRef(onProfileUpdated);
+  onSignOutRef.current = onSignOut;
+  onBackRef.current = onBackToApp;
+  onAccountsRef.current = onOpenAccounts;
+  onUnauthRef.current = onUnauthorized;
+  onThemeRef.current = onThemeChange;
+  onProfileRef.current = onProfileUpdated;
+
+  useEffect(() => {
+    const el = hostRef.current;
+    if (!el) return;
+    return mountTicketsView({
+      container: el,
+      currentUser,
+      isDark,
+      signingOut: false,
+      onThemeChange: (dark) => onThemeRef.current(dark),
+      onProfileUpdated: (user) => onProfileRef.current(user),
+      onSignOut: () => onSignOutRef.current(),
+      onBackToApp: () => onBackRef.current(),
+      onOpenAccounts: () => onAccountsRef.current(),
+      onUnauthorized: () => onUnauthRef.current(),
+    });
+  }, [currentUser]);
+
+  return <div ref={hostRef} />;
+};
+
 export function App() {
   const [routeMode, setRouteMode] = useState<AppRouteMode>(() =>
     typeof window !== 'undefined' ? resolveRouteMode(window.location.pathname) : 'app'
@@ -1018,6 +1110,7 @@ export function App() {
 
   const [isDark, setIsDark] = useState(false); // Mặc định chế độ Sáng (Light Mode)
   const themeConfig = useMemo(() => getAntdTheme(isDark), [isDark]);
+  const [accountsEditProfileOpen, setAccountsEditProfileOpen] = useState(false);
 
   const [assetsReady, setAssetsReady] = useState(false);
   const [chartReady, setChartReady] = useState(false);
@@ -1060,7 +1153,13 @@ export function App() {
   useEffect(() => {
     if (authStatus === 'checking') return;
 
-    if (authStatus === 'signed_out' && (routeMode === 'app' || routeMode === 'ticket')) {
+    if (
+      authStatus === 'signed_out' &&
+      (routeMode === 'app' ||
+        routeMode === 'ticket' ||
+        routeMode === 'accounts' ||
+        routeMode === 'accounts_temp')
+    ) {
       window.history.replaceState(null, '', '/auth');
       setRouteMode('auth');
       return;
@@ -1074,8 +1173,14 @@ export function App() {
   }, [authStatus, routeMode]);
 
   const handleOpenTickets = useCallback(() => {
-    window.history.pushState(null, '', '/ticket');
+    window.history.pushState(null, '', '/tickets');
     setRouteMode('ticket');
+  }, []);
+
+  const handleOpenAccounts = useCallback((tab: 'accounts' | 'temp' = 'accounts') => {
+    const targetUrl = tab === 'temp' ? '/accounts/temp' : '/accounts';
+    window.history.pushState(null, '', targetUrl);
+    setRouteMode(tab === 'temp' ? 'accounts_temp' : 'accounts');
   }, []);
 
   const handleBackToApp = useCallback(() => {
@@ -1257,17 +1362,45 @@ export function App() {
 
   if (routeMode === 'ticket') {
     return (
+      <RootErrorBoundary onError={handleBoundaryError}>
+        <TicketsRouteHost
+          currentUser={currentUser}
+          isDark={isDark}
+          onThemeChange={setIsDark}
+          onProfileUpdated={setCurrentUser}
+          onSignOut={handleSignOut}
+          onBackToApp={handleBackToApp}
+          onOpenAccounts={() => handleOpenAccounts('accounts')}
+          onUnauthorized={handleSessionUnauthorized}
+        />
+      </RootErrorBoundary>
+    );
+  }
+
+  if (routeMode === 'accounts' || routeMode === 'accounts_temp') {
+    return (
       <ConfigProvider theme={themeConfig} locale={viVN}>
         <AntdApp>
           <RootErrorBoundary onError={handleBoundaryError}>
-            <TicketPage
-              isDark={isDark}
-              onThemeChange={setIsDark}
+            <AccountsManagementPage
+              activeTab={routeMode === 'accounts_temp' ? 'temp' : 'accounts'}
               currentUser={currentUser}
+              isDark={isDark}
               signingOut={signingOut}
-              onSignOut={handleSignOut}
+              onThemeChange={setIsDark}
+              onSwitchTab={(tab) => handleOpenAccounts(tab)}
               onBackToApp={handleBackToApp}
+              onOpenTickets={handleOpenTickets}
+              onOpenEditProfile={() => setAccountsEditProfileOpen(true)}
+              onSignOut={handleSignOut}
+              onSelfUpdated={syncSession}
               onUnauthorized={handleSessionUnauthorized}
+            />
+            <AntdEditProfileModal
+              open={accountsEditProfileOpen}
+              currentUser={currentUser}
+              onClose={() => setAccountsEditProfileOpen(false)}
+              onProfileUpdated={setCurrentUser}
             />
           </RootErrorBoundary>
         </AntdApp>
@@ -1295,7 +1428,9 @@ export function App() {
               onThemeChange={setIsDark}
               onChartReady={handleChartReady}
               onOpenTickets={handleOpenTickets}
+              onOpenAccounts={handleOpenAccounts}
               currentUser={currentUser}
+              onProfileUpdated={setCurrentUser}
               signingOut={signingOut}
               onSignOut={handleSignOut}
             />

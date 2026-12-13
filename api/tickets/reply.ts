@@ -6,15 +6,87 @@ import {
   isMissingSchemaError,
   readJsonBody,
   sendJson,
+  updateSupportTicketSafely,
   type VercelRequestLike,
 } from '../_lib/authHelpers.js';
 import { resolveAppSession } from '../_lib/sessionStore.js';
+
+async function resolveAuthorizedReply(
+  adminClient: ReturnType<typeof getSupabaseAdmin>,
+  replyId: string,
+  ctx: { role: string; user: { id: string } },
+  actionLabel: 'chỉnh sửa' | 'xóa'
+): Promise<
+  | { reply: { id: string; ticket_id: string; author_id: string }; ticket: { id: string; user_id: string; status: string } }
+  | { statusCode: number; error: string }
+> {
+  const { data: existingReply, error: replyErr } = await adminClient
+    .from('ticket_replies')
+    .select('id, ticket_id, author_id')
+    .eq('id', replyId)
+    .maybeSingle();
+
+  if (replyErr) {
+    return { statusCode: 500, error: `Không tìm thấy phản hồi: ${replyErr.message}` };
+  }
+  if (!existingReply) {
+    return { statusCode: 404, error: 'Phản hồi không tồn tại.' };
+  }
+
+  const { data: ticket, error: ticketErr } = await adminClient
+    .from('support_tickets')
+    .select('id, user_id, status')
+    .eq('id', existingReply.ticket_id)
+    .maybeSingle();
+
+  if (ticketErr || !ticket) {
+    return { statusCode: 404, error: 'Không tìm thấy yêu cầu chứa phản hồi này.' };
+  }
+
+  if (ctx.role !== 'admin') {
+    if (ticket.user_id !== ctx.user.id || existingReply.author_id !== ctx.user.id) {
+      return { statusCode: 403, error: `Bạn chỉ có thể ${actionLabel} phản hồi của chính mình.` };
+    }
+    if (ticket.status === 'closed') {
+      return {
+        statusCode: 403,
+        error: `Yêu cầu đã được đóng nên không thể ${actionLabel} phản hồi.`,
+      };
+    }
+  }
+
+  return { reply: existingReply, ticket };
+}
+
+async function updateTicketReplySafely(
+  adminClient: ReturnType<typeof getSupabaseAdmin>,
+  replyId: string,
+  message: string
+) {
+  const nowIso = new Date().toISOString();
+  let result = await adminClient
+    .from('ticket_replies')
+    .update({ message, updated_at: nowIso })
+    .eq('id', replyId)
+    .select('*')
+    .single();
+
+  if (result.error && isMissingSchemaError(result.error)) {
+    result = await adminClient
+      .from('ticket_replies')
+      .update({ message })
+      .eq('id', replyId)
+      .select('*')
+      .single();
+  }
+  return result;
+}
 
 export default async function handler(
   req: VercelRequestLike,
   res: ServerResponse
 ): Promise<void> {
-  if (req.method !== 'POST') {
+  if (req.method !== 'POST' && req.method !== 'PATCH' && req.method !== 'DELETE') {
     sendJson(res, 405, { error: 'Phương thức không được hỗ trợ.' });
     return;
   }
@@ -25,93 +97,188 @@ export default async function handler(
     const ctx = await resolveAppSession(req, supabaseAdmin, config);
 
     if (!ctx) {
-      sendJson(res, 401, { error: 'Vui lòng đăng nhập để gửi phản hồi.' });
+      sendJson(res, 401, { error: 'Vui lòng đăng nhập để thao tác phản hồi.' });
       return;
     }
     if (ctx.refreshedCookieHeader) {
       appendSetCookies(res, [ctx.refreshedCookieHeader]);
     }
 
-    const body = await readJsonBody<{ ticketId?: string; message?: string }>(req);
-    const ticketId = typeof body.ticketId === 'string' ? body.ticketId.trim() : '';
-    const message = typeof body.message === 'string' ? body.message.trim() : '';
+    if (req.method === 'POST') {
+      const body = await readJsonBody<{ ticketId?: string; message?: string }>(req);
+      const ticketId = typeof body.ticketId === 'string' ? body.ticketId.trim() : '';
+      const message = typeof body.message === 'string' ? body.message.trim() : '';
 
-    if (!ticketId) {
-      sendJson(res, 400, { error: 'Thiếu mã yêu cầu hỗ trợ.' });
-      return;
-    }
-    if (!message || message.length > 4000) {
-      sendJson(res, 400, { error: 'Nội dung phản hồi phải từ 1 đến 4000 ký tự.' });
-      return;
-    }
+      if (!ticketId) {
+        sendJson(res, 400, { error: 'Thiếu mã yêu cầu hỗ trợ.' });
+        return;
+      }
+      if (!message || message.length > 4000) {
+        sendJson(res, 400, { error: 'Nội dung phản hồi phải từ 1 đến 4000 ký tự.' });
+        return;
+      }
 
-    const { data: ticket, error: ticketErr } = await supabaseAdmin
-      .from('support_tickets')
-      .select('id, user_id, status')
-      .eq('id', ticketId)
-      .maybeSingle();
+      const { data: ticket, error: ticketErr } = await supabaseAdmin
+        .from('support_tickets')
+        .select('id, user_id, status')
+        .eq('id', ticketId)
+        .maybeSingle();
 
-    if (ticketErr) {
-      if (isMissingSchemaError(ticketErr)) {
-        sendJson(res, 503, {
-          code: 'SCHEMA_NOT_INITIALIZED',
-          error: 'Bảng dữ liệu ticket chưa được tạo trên Supabase (supabase/schema.sql).',
+      if (ticketErr) {
+        if (isMissingSchemaError(ticketErr)) {
+          sendJson(res, 503, {
+            code: 'SCHEMA_NOT_INITIALIZED',
+            error: 'Dịch vụ hòm thư hỗ trợ hiện chưa sẵn sàng. Vui lòng thử lại sau.',
+          });
+          return;
+        }
+        sendJson(res, 500, { error: `Không tìm thấy yêu cầu: ${ticketErr.message}` });
+        return;
+      }
+
+      if (!ticket) {
+        sendJson(res, 404, { error: 'Yêu cầu hỗ trợ không tồn tại.' });
+        return;
+      }
+
+      if (ctx.role !== 'admin' && ticket.user_id !== ctx.user.id) {
+        sendJson(res, 403, { error: 'Bạn không có quyền phản hồi yêu cầu này.' });
+        return;
+      }
+
+      if (ticket.status === 'closed' && ctx.role !== 'admin') {
+        sendJson(res, 400, {
+          error: 'Yêu cầu đã được đóng. Hãy mở lại yêu cầu hoặc tạo yêu cầu mới.',
         });
         return;
       }
-      sendJson(res, 500, { error: `Không tìm thấy yêu cầu: ${ticketErr.message}` });
-      return;
-    }
 
-    if (!ticket) {
-      sendJson(res, 404, { error: 'Yêu cầu hỗ trợ không tồn tại.' });
-      return;
-    }
+      const { data: reply, error: replyErr } = await supabaseAdmin
+        .from('ticket_replies')
+        .insert({
+          ticket_id: ticket.id,
+          author_id: ctx.user.id,
+          author_name: ctx.fullName,
+          author_role: ctx.role,
+          message,
+        })
+        .select('*')
+        .single();
 
-    if (ctx.role !== 'admin' && ticket.user_id !== ctx.user.id) {
-      sendJson(res, 403, { error: 'Bạn không có quyền phản hồi yêu cầu này.' });
-      return;
-    }
+      if (replyErr) {
+        sendJson(res, 500, { error: `Không thể lưu phản hồi: ${replyErr.message}` });
+        return;
+      }
 
-    if (ticket.status === 'closed' && ctx.role !== 'admin') {
-      sendJson(res, 400, {
-        error: 'Yêu cầu đã được đóng. Hãy mở lại yêu cầu hoặc tạo yêu cầu mới.',
+      const nextStatus =
+        ctx.role === 'admin' && ticket.status !== 'closed'
+          ? 'answered'
+          : ctx.role === 'normal' && ticket.status === 'answered'
+            ? 'open'
+            : ticket.status;
+
+      const markAdmin = ctx.role === 'admin';
+      await updateSupportTicketSafely(
+        supabaseAdmin,
+        ticket.id,
+        { status: nextStatus },
+        markAdmin
+      );
+
+      sendJson(res, 201, {
+        reply,
+        status: nextStatus,
+        ...(markAdmin ? { adminTouched: true } : {}),
       });
       return;
     }
 
-    const { data: reply, error: replyErr } = await supabaseAdmin
-      .from('ticket_replies')
-      .insert({
-        ticket_id: ticket.id,
-        author_id: ctx.user.id,
-        author_name: ctx.fullName,
-        author_role: ctx.role,
-        message,
-      })
-      .select('*')
-      .single();
+    if (req.method === 'PATCH') {
+      const body = await readJsonBody<{ replyId?: string; message?: string }>(req);
+      const replyId = typeof body.replyId === 'string' ? body.replyId.trim() : '';
+      const message = typeof body.message === 'string' ? body.message.trim() : '';
 
-    if (replyErr) {
-      sendJson(res, 500, { error: `Không thể lưu phản hồi: ${replyErr.message}` });
+      if (!replyId) {
+        sendJson(res, 400, { error: 'Thiếu mã phản hồi.' });
+        return;
+      }
+      if (!message || message.length > 4000) {
+        sendJson(res, 400, { error: 'Nội dung phản hồi phải từ 1 đến 4000 ký tự.' });
+        return;
+      }
+
+      const authRes = await resolveAuthorizedReply(supabaseAdmin, replyId, ctx, 'chỉnh sửa');
+      if ('error' in authRes) {
+        sendJson(res, authRes.statusCode, { error: authRes.error });
+        return;
+      }
+
+      const { data: updatedReply, error: updateErr } = await updateTicketReplySafely(
+        supabaseAdmin,
+        authRes.reply.id,
+        message
+      );
+
+      if (updateErr || !updatedReply) {
+        sendJson(res, 500, {
+          error: `Không thể cập nhật phản hồi: ${updateErr?.message || 'Lỗi không xác định'}`,
+        });
+        return;
+      }
+
+      const markAdmin = ctx.role === 'admin';
+      await updateSupportTicketSafely(supabaseAdmin, authRes.ticket.id, {}, markAdmin);
+
+      sendJson(res, 200, {
+        reply: updatedReply,
+        ...(markAdmin ? { adminTouched: true } : {}),
+      });
       return;
     }
 
-    const nextStatus =
-      ctx.role === 'admin' && ticket.status !== 'closed'
-        ? 'answered'
-        : ctx.role === 'normal' && ticket.status === 'answered'
-          ? 'open'
-          : ticket.status;
+    // DELETE reply
+    const body = await readJsonBody<{ replyId?: string }>(req).catch(() => ({
+      replyId: undefined,
+    }));
+    const queryReplyId =
+      typeof req.query?.replyId === 'string' ? req.query.replyId.trim() : '';
+    const replyId =
+      typeof body.replyId === 'string' && body.replyId.trim()
+        ? body.replyId.trim()
+        : queryReplyId;
 
-    await supabaseAdmin
-      .from('support_tickets')
-      .update({ status: nextStatus, updated_at: new Date().toISOString() })
-      .eq('id', ticket.id);
+    if (!replyId) {
+      sendJson(res, 400, { error: 'Thiếu mã phản hồi.' });
+      return;
+    }
 
-    sendJson(res, 201, { reply, status: nextStatus });
+    const authRes = await resolveAuthorizedReply(supabaseAdmin, replyId, ctx, 'xóa');
+    if ('error' in authRes) {
+      sendJson(res, authRes.statusCode, { error: authRes.error });
+      return;
+    }
+
+    const { error: delErr } = await supabaseAdmin
+      .from('ticket_replies')
+      .delete()
+      .eq('id', authRes.reply.id);
+
+    if (delErr) {
+      sendJson(res, 500, { error: `Không thể xóa phản hồi: ${delErr.message}` });
+      return;
+    }
+
+    const markAdmin = ctx.role === 'admin';
+    await updateSupportTicketSafely(supabaseAdmin, authRes.ticket.id, {}, markAdmin);
+
+    sendJson(res, 200, {
+      ok: true,
+      deletedId: authRes.reply.id,
+      ticketId: authRes.ticket.id,
+      ...(markAdmin ? { adminTouched: true } : {}),
+    });
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Lỗi gửi phản hồi.';
+    const message = err instanceof Error ? err.message : 'Lỗi xử lý phản hồi.';
     sendJson(res, 500, { error: message });
   }
 }

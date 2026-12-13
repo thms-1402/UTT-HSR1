@@ -442,14 +442,31 @@
 
 @media (max-width: 540px) {
   .hsr-vauth-header-inner {
-    padding: 12px 16px;
+    padding: 10px 14px;
+  }
+
+  .hsr-vauth-logo {
+    height: 24px;
   }
 
   .hsr-vauth-main {
-    padding: 36px 16px 40px;
+    padding: 32px 16px 36px;
   }
 
   .hsr-vauth-title {
-    font-size: 24px;
+    font-size: 23px;
+  }
+
+  .hsr-vauth-tabs-row {
+    width: 100%;
+    max-width: 340px;
+  }
+
+  .hsr-vauth-tab-btn {
+    flex: 1 1 0;
+  }
+
+  .hsr-vauth-btn-row .hsr-vauth-btn {
+    flex: 1 1 120px;
   }
 }
