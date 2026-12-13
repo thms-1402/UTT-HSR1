@@ -187,14 +187,6 @@ export const TopControlBar: React.FC<TopControlBarProps> = React.memo(({
                 onClick={onOpenHardware}
               />
             </Tooltip>
-
-            <Tooltip title={t.actions.mailbox}>
-              <Button
-                icon={<MailOutlined />}
-                aria-label={t.actions.mailbox}
-                onClick={onOpenTickets}
-              />
-            </Tooltip>
           </Space>
 
           {currentUser && (
