@@ -2,14 +2,17 @@ import React from 'react';
 import {
   ApiOutlined,
   CaretRightOutlined,
+  LogoutOutlined,
   MoonOutlined,
   MutedOutlined,
   PauseOutlined,
   ReloadOutlined,
   SoundOutlined,
   SunOutlined,
+  UserOutlined,
 } from '@ant-design/icons';
 import {
+  Avatar,
   Button,
   Divider,
   Segmented,
@@ -21,6 +24,7 @@ import {
 import logoColourised from '../../logo_utt/colourised.webp';
 import logoWhite from '../../logo_utt/White.webp';
 import type { TranslationPack } from '../i18n/translations';
+import type { AuthenticatedUserProfile } from '../lib/supabase';
 import type { SimulationState } from '../types/signalling';
 
 interface TopControlBarProps {
@@ -33,6 +37,9 @@ interface TopControlBarProps {
   onReset: () => void;
   onToggleAudio: () => void;
   onOpenHardware: () => void;
+  currentUser: AuthenticatedUserProfile | null;
+  signingOut: boolean;
+  onSignOut: () => void;
 }
 
 export const TopControlBar: React.FC<TopControlBarProps> = React.memo(({
@@ -45,6 +52,9 @@ export const TopControlBar: React.FC<TopControlBarProps> = React.memo(({
   onReset,
   onToggleAudio,
   onOpenHardware,
+  currentUser,
+  signingOut,
+  onSignOut,
 }) => {
   const { token } = theme.useToken();
 
@@ -126,6 +136,35 @@ export const TopControlBar: React.FC<TopControlBarProps> = React.memo(({
               },
             ]}
           />
+
+          {currentUser && (
+            <Space size={6} align="center">
+              <Tooltip
+                title={
+                  currentUser.phone
+                    ? `${currentUser.fullName} (${currentUser.phone})`
+                    : currentUser.fullName
+                }
+              >
+                <Avatar
+                  size={28}
+                  src={currentUser.avatarUrl || undefined}
+                  icon={!currentUser.avatarUrl ? <UserOutlined /> : undefined}
+                  style={{ flexShrink: 0 }}
+                />
+              </Tooltip>
+              <Tooltip title={t.auth.signOut}>
+                <Button
+                  icon={<LogoutOutlined />}
+                  loading={signingOut}
+                  aria-label={t.auth.signOut}
+                  onClick={onSignOut}
+                >
+                  {t.auth.signOut}
+                </Button>
+              </Tooltip>
+            </Space>
+          )}
         </div>
       </div>
     </header>

@@ -22,9 +22,9 @@
           justify-content: center;
           padding: 16px;
           background-color: #f4f5fa;
-          background-image:
+            background-image:
             radial-gradient(circle at 50% 24%, rgba(40, 36, 96, 0.08) 0%, rgba(245, 246, 252, 0.44) 68%),
-            url('./utt-sketch-bg.jpg');
+            url('/utt-sketch-bg.jpg');
           background-size: cover, cover;
           background-position: center center, center 42%;
           background-repeat: no-repeat, no-repeat;
@@ -156,11 +156,11 @@
           100% { transform: translateX(300%); }
         }
       </style>
-      <div class="hsr-boot-splash" role="status" aria-live="polite">
+      <div class="hsr-boot-splash" role="status" aria-live="polite" style="display: none;">
         <div class="hsr-boot-card">
           <img
             class="hsr-boot-logo"
-            src="./logo_utt/colourised.webp"
+            src="/logo_utt/colourised.webp"
             alt="Logo Trường Đại học Công nghệ Giao thông Vận tải (UTT)"
           />
           <div class="hsr-boot-title">MÔ HÌNH CẢNH BÁO AN TOÀN CHẠY TÀU ĐƯỜNG SẮT TỐC ĐỘ CAO</div>
@@ -180,6 +180,19 @@
           </div>
         </div>
       </div>
+      <script>
+        (function () {
+          try {
+            var path = window.location.pathname || '/';
+            var isAuthPath = path === '/auth' || path.indexOf('/auth/') === 0;
+            var hasSession = Boolean(localStorage.getItem('sb-dgxkiqgaevpkscconyvc-auth-token'));
+            if (!isAuthPath && hasSession) {
+              var splash = document.querySelector('.hsr-boot-splash');
+              if (splash) splash.style.display = 'flex';
+            }
+          } catch (_) {}
+        })();
+      </script>
     </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

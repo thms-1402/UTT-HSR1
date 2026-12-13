@@ -190,6 +190,10 @@ export const VI_TEXT = {
     statusLoadingChart: 'Đang tải mô-đun biểu đồ hãm...',
     statusReady: 'Hệ thống đã sẵn sàng',
   },
+  auth: {
+    signOut: 'Đăng xuất',
+    signingOut: 'Đang đăng xuất...',
+  },
 };
 
 export type TranslationPack = typeof VI_TEXT;

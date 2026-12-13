@@ -1,8 +1,9 @@
 import React, { Component, Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { App as AntdApp, Button, Col, ConfigProvider, Flex, Layout, Result, Row, theme } from 'antd';
+import { App as AntdApp, Button, Col, ConfigProvider, Flex, Layout, Result, Row, Spin, theme } from 'antd';
 import viVN from 'antd/locale/vi_VN';
 import logoColourised from '../logo_utt/colourised.webp';
 import logoWhite from '../logo_utt/White.webp';
+import { mountAuthView } from './auth/mountAuthView';
 import { ControlDeckPanel } from './components/ControlDeckPanel';
 import { EventLogPanel } from './components/EventLogPanel';
 import { HardwareDrawer } from './components/HardwareDrawer';
@@ -10,6 +11,12 @@ import { LoadingScreen } from './components/LoadingScreen';
 import { SimulationHudPanel } from './components/SimulationHudPanel';
 import { TopControlBar } from './components/TopControlBar';
 import { TrackSchematicPanel } from './components/TrackSchematicPanel';
+import {
+  signOutAll,
+  supabase,
+  verifySupabaseSession,
+  type AuthenticatedUserProfile,
+} from './lib/supabase';
 
 let brakingCurvePromise: Promise<{
   default: typeof import('./components/BrakingCurveCard').BrakingCurveCard;
@@ -164,9 +171,19 @@ interface DashboardContentProps {
   isDark: boolean;
   onThemeChange: (dark: boolean) => void;
   onChartReady: () => void;
+  currentUser: AuthenticatedUserProfile | null;
+  signingOut: boolean;
+  onSignOut: () => void;
 }
 
-const DashboardContent: React.FC<DashboardContentProps> = ({ isDark, onThemeChange, onChartReady }) => {
+const DashboardContent: React.FC<DashboardContentProps> = ({
+  isDark,
+  onThemeChange,
+  onChartReady,
+  currentUser,
+  signingOut,
+  onSignOut,
+}) => {
   const { message } = AntdApp.useApp();
   const { token } = theme.useToken();
   const t = VI_TEXT;
@@ -816,6 +833,9 @@ const DashboardContent: React.FC<DashboardContentProps> = ({ isDark, onThemeChan
         onReset={handleReset}
         onToggleAudio={handleToggleAudio}
         onOpenHardware={handleOpenHardware}
+        currentUser={currentUser}
+        signingOut={signingOut}
+        onSignOut={onSignOut}
       />
 
       <Layout.Content className="hsr-main-content">
@@ -949,7 +969,47 @@ class RootErrorBoundary extends Component<
   }
 }
 
+type AppRouteMode = 'app' | 'auth' | 'callback';
+
+function resolveRouteMode(pathname: string): AppRouteMode {
+  if (pathname === '/auth/callback' || pathname.startsWith('/auth/callback/')) {
+    return 'callback';
+  }
+  if (pathname === '/auth' || pathname.startsWith('/auth/')) {
+    return 'auth';
+  }
+  return 'app';
+}
+
+const AuthRouteHost: React.FC<{
+  mode: 'auth' | 'callback';
+  onAuthenticated: () => void;
+}> = ({ mode, onAuthenticated }) => {
+  const hostRef = useRef<HTMLDivElement | null>(null);
+  const onAuthenticatedRef = useRef(onAuthenticated);
+  onAuthenticatedRef.current = onAuthenticated;
+
+  useEffect(() => {
+    const el = hostRef.current;
+    if (!el) return;
+    return mountAuthView({
+      container: el,
+      mode,
+      onAuthenticated: () => onAuthenticatedRef.current(),
+    });
+  }, [mode]);
+
+  return <div ref={hostRef} />;
+};
+
 export function App() {
+  const [routeMode, setRouteMode] = useState<AppRouteMode>(() =>
+    typeof window !== 'undefined' ? resolveRouteMode(window.location.pathname) : 'app'
+  );
+  const [authStatus, setAuthStatus] = useState<'checking' | 'signed_in' | 'signed_out'>('checking');
+  const [currentUser, setCurrentUser] = useState<AuthenticatedUserProfile | null>(null);
+  const [signingOut, setSigningOut] = useState(false);
+
   const [isDark, setIsDark] = useState(false); // Mặc định chế độ Sáng (Light Mode)
   const themeConfig = useMemo(() => getAntdTheme(isDark), [isDark]);
 
@@ -959,6 +1019,92 @@ export function App() {
   const [percent, setPercent] = useState(16);
   const [isReady, setIsReady] = useState(false);
   const [showSplash, setShowSplash] = useState(true);
+
+  const syncSession = useCallback(async () => {
+    try {
+      const user = await verifySupabaseSession();
+      if (user) {
+        setCurrentUser(user);
+        setAuthStatus('signed_in');
+      } else {
+        setCurrentUser(null);
+        setAuthStatus('signed_out');
+      }
+    } catch {
+      setCurrentUser(null);
+      setAuthStatus('signed_out');
+    }
+  }, []);
+
+  useEffect(() => {
+    const handlePopState = () => {
+      setRouteMode(resolveRouteMode(window.location.pathname));
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => {
+      window.removeEventListener('popstate', handlePopState);
+    };
+  }, []);
+
+  useEffect(() => {
+    void syncSession();
+
+    const { data: authSub } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === 'SIGNED_OUT' || !session) {
+        setCurrentUser(null);
+        setAuthStatus('signed_out');
+      } else {
+        void syncSession();
+      }
+    });
+
+    return () => {
+      authSub.subscription.unsubscribe();
+    };
+  }, [syncSession]);
+
+  // Enforce route gate before user uses the website
+  useEffect(() => {
+    if (authStatus === 'checking') return;
+
+    if (authStatus === 'signed_out' && routeMode === 'app') {
+      window.history.replaceState(null, '', '/auth');
+      setRouteMode('auth');
+      return;
+    }
+
+    if (authStatus === 'signed_in' && routeMode === 'auth') {
+      window.history.replaceState(null, '', '/');
+      setRouteMode('app');
+      document.title = 'Mô hình Cảnh báo An toàn Đường sắt Tốc độ cao';
+    }
+  }, [authStatus, routeMode]);
+
+  const handleAuthenticated = useCallback(() => {
+    setAssetsReady(false);
+    setChartReady(false);
+    setMinDelayDone(false);
+    setPercent(16);
+    setIsReady(false);
+    setShowSplash(true);
+    window.history.replaceState(null, '', '/');
+    setRouteMode('app');
+    document.title = 'Mô hình Cảnh báo An toàn Đường sắt Tốc độ cao';
+    void syncSession();
+  }, [syncSession]);
+
+  const handleSignOut = useCallback(async () => {
+    setSigningOut(true);
+    try {
+      await signOutAll();
+      setCurrentUser(null);
+      setAuthStatus('signed_out');
+      window.history.replaceState(null, '', '/auth?tab=signin');
+      setRouteMode('auth');
+    } finally {
+      setSigningOut(false);
+    }
+  }, []);
 
   const handleChartReady = useCallback(() => {
     setChartReady(true);
@@ -970,6 +1116,10 @@ export function App() {
 
   // Preload the active UTT logo, web fonts, lazy ApexCharts bundle, and enforce brief smooth display floor
   useEffect(() => {
+    if (routeMode !== 'app' || authStatus !== 'signed_in') {
+      return;
+    }
+
     let cancelled = false;
 
     loadBrakingCurveCard().catch(() => {
@@ -978,7 +1128,7 @@ export function App() {
 
     Promise.all([
       preloadImageAsset(isDark ? logoWhite : logoColourised),
-      preloadImageAsset('./utt-sketch-bg.jpg'),
+      preloadImageAsset('/utt-sketch-bg.jpg'),
       waitForFonts(),
     ]).then(() => {
       if (!cancelled) {
@@ -996,11 +1146,11 @@ export function App() {
       cancelled = true;
       window.clearTimeout(minTimer);
     };
-  }, []);
+  }, [authStatus, routeMode]);
 
   // Advance displayed progress cleanly toward current readiness milestone
   useEffect(() => {
-    if (!showSplash || isReady) return;
+    if (routeMode !== 'app' || authStatus !== 'signed_in' || !showSplash || isReady) return;
 
     const target = assetsReady && chartReady ? 94 : assetsReady ? 68 : chartReady ? 58 : 38;
     const intervalId = window.setInterval(() => {
@@ -1014,21 +1164,35 @@ export function App() {
     return () => {
       window.clearInterval(intervalId);
     };
-  }, [assetsReady, chartReady, isReady, showSplash]);
+  }, [assetsReady, authStatus, chartReady, isReady, routeMode, showSplash]);
 
   // Lock page scrolling behind the fullscreen splash overlay
   useEffect(() => {
-    if (!showSplash || typeof document === 'undefined') return;
+    if (
+      routeMode !== 'app' ||
+      authStatus !== 'signed_in' ||
+      !showSplash ||
+      typeof document === 'undefined'
+    ) {
+      return;
+    }
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     return () => {
       document.body.style.overflow = prevOverflow;
     };
-  }, [showSplash]);
+  }, [authStatus, routeMode, showSplash]);
 
   // Complete progress to 100%, briefly show Ready state, then unmount overlay
   useEffect(() => {
-    if (!assetsReady || !chartReady || !minDelayDone || !showSplash) {
+    if (
+      routeMode !== 'app' ||
+      authStatus !== 'signed_in' ||
+      !assetsReady ||
+      !chartReady ||
+      !minDelayDone ||
+      !showSplash
+    ) {
       return;
     }
 
@@ -1042,7 +1206,33 @@ export function App() {
     return () => {
       window.clearTimeout(unmountTimer);
     };
-  }, [assetsReady, chartReady, minDelayDone, showSplash]);
+  }, [assetsReady, authStatus, chartReady, minDelayDone, routeMode, showSplash]);
+
+  if (routeMode === 'auth' || routeMode === 'callback') {
+    return <AuthRouteHost mode={routeMode} onAuthenticated={handleAuthenticated} />;
+  }
+
+  if (authStatus !== 'signed_in') {
+    return (
+      <div
+        style={{
+          minHeight: '100vh',
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          justifyContent: 'center',
+          gap: 12,
+          background: '#ffffff',
+          fontFamily: "'Be Vietnam Pro', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
+          color: '#555555',
+          fontSize: 14,
+        }}
+      >
+        <Spin size="medium" />
+        <span>Đang kiểm tra trạng thái đăng nhập...</span>
+      </div>
+    );
+  }
 
   return (
     <ConfigProvider theme={themeConfig} locale={viVN}>
@@ -1063,6 +1253,9 @@ export function App() {
               isDark={isDark}
               onThemeChange={setIsDark}
               onChartReady={handleChartReady}
+              currentUser={currentUser}
+              signingOut={signingOut}
+              onSignOut={handleSignOut}
             />
           </RootErrorBoundary>
         </div>

@@ -105,7 +105,7 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
           position: 'fixed',
           inset: 0,
           pointerEvents: 'none',
-          backgroundImage: "url('./utt-sketch-bg.jpg')",
+          backgroundImage: "url('/utt-sketch-bg.jpg')",
           backgroundSize: 'cover',
           backgroundPosition: 'center 42%',
           backgroundRepeat: 'no-repeat',
