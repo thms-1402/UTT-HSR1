@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { GoogleCircleFilled, MessageFilled, UploadOutlined, UserOutlined } from '@ant-design/icons';
+import { UploadOutlined, UserOutlined } from '@ant-design/icons';
 import { App as AntdApp, Avatar, Button, Divider, Flex, Input, Modal, Typography } from 'antd';
+import googleLogo from '../../images/logo_auth/Google.webp';
+import zaloLogo from '../../images/logo_auth/Zalo.png';
 import {
   compressImageFileToDataUrl,
   saveUserProfile,
@@ -208,7 +210,18 @@ export const AntdEditProfileModal: React.FC<AntdEditProfileModalProps> = ({
                 >
                   <div>
                     <Flex align="center" gap={6}>
-                      <GoogleCircleFilled />
+                      <img
+                        src={googleLogo}
+                        alt=""
+                        aria-hidden="true"
+                        style={{
+                          width: 16,
+                          height: 16,
+                          objectFit: 'contain',
+                          display: 'block',
+                          borderRadius: 3,
+                        }}
+                      />
                       <Typography.Text strong>Google</Typography.Text>
                     </Flex>
                     <Typography.Text type="secondary" style={{ fontSize: 12 }}>
@@ -258,7 +271,18 @@ export const AntdEditProfileModal: React.FC<AntdEditProfileModalProps> = ({
                 >
                   <div>
                     <Flex align="center" gap={6}>
-                      <MessageFilled />
+                      <img
+                        src={zaloLogo}
+                        alt=""
+                        aria-hidden="true"
+                        style={{
+                          width: 16,
+                          height: 16,
+                          objectFit: 'contain',
+                          display: 'block',
+                          borderRadius: 3,
+                        }}
+                      />
                       <Typography.Text strong>Zalo</Typography.Text>
                     </Flex>
                     <Typography.Text type="secondary" style={{ fontSize: 12 }}>

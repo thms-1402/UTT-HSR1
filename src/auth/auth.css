@@ -330,6 +330,21 @@
   cursor: not-allowed;
 }
 
+.hsr-vauth-provider-slot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.hsr-vauth-provider-icon {
+  width: 16px;
+  height: 16px;
+  display: block;
+  object-fit: contain;
+  border-radius: 3px;
+}
+
 .hsr-vauth-btn-row {
   display: flex;
   gap: 10px;

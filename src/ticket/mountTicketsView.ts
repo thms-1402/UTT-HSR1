@@ -9,7 +9,6 @@ import {
   DeleteFilled,
   EditFilled,
   ExclamationCircleFilled,
-  GoogleCircleFilled,
   IdcardFilled,
   LockFilled,
   MailFilled,
@@ -23,6 +22,8 @@ import {
 } from '@ant-design/icons';
 import logoColourised from '../../logo_utt/colourised.webp';
 import logoWhite from '../../logo_utt/White.webp';
+import googleLogo from '../../images/logo_auth/Google.webp';
+import zaloLogo from '../../images/logo_auth/Zalo.png';
 import {
   compressImageFileToDataUrl,
   saveUserProfile,
@@ -265,6 +266,23 @@ export function mountTicketsView(options: MountTicketsViewOptions): () => void {
   };
 
   const mountFilledIcon = (slot: HTMLElement, name: string) => {
+    if (name === 'google' || name === 'zalo') {
+      slot.style.display = 'inline-flex';
+      slot.style.alignItems = 'center';
+      slot.style.justifyContent = 'center';
+      const img = el('img');
+      img.src = name === 'google' ? googleLogo : zaloLogo;
+      img.alt = '';
+      img.setAttribute('aria-hidden', 'true');
+      img.style.width = '16px';
+      img.style.height = '16px';
+      img.style.display = 'block';
+      img.style.objectFit = 'contain';
+      img.style.borderRadius = '3px';
+      slot.appendChild(img);
+      return;
+    }
+
     const map: Record<string, React.ReactElement> = {
       mail: React.createElement(MailFilled),
       contacts: React.createElement(ContactsFilled),
@@ -278,7 +296,6 @@ export function mountTicketsView(options: MountTicketsViewOptions): () => void {
       lock: React.createElement(LockFilled),
       unlock: React.createElement(UnlockFilled),
       history: React.createElement(ClockCircleFilled),
-      google: React.createElement(GoogleCircleFilled),
       sun: React.createElement(SunFilled),
       moon: React.createElement(MoonFilled),
       logout: React.createElement(RightCircleFilled),
@@ -1496,7 +1513,7 @@ export function mountTicketsView(options: MountTicketsViewOptions): () => void {
       const zInfo = el('div');
       const zTitle = el('div', 'hsr-vtkt-link-title');
       const zIc = el('span');
-      mountFilledIcon(zIc, 'message');
+      mountFilledIcon(zIc, 'zalo');
       zTitle.appendChild(zIc);
       zTitle.appendChild(el('span', undefined, 'Zalo'));
       zInfo.appendChild(zTitle);

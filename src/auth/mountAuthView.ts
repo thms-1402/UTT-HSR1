@@ -7,16 +7,16 @@ import {
   ExclamationCircleFilled,
   EyeFilled,
   EyeInvisibleFilled,
-  GoogleCircleFilled,
   IdcardFilled,
   InfoCircleFilled,
   LockFilled,
-  MessageFilled,
   PhoneFilled,
   SafetyCertificateFilled,
 } from '@ant-design/icons';
 import logoColourised from '../../logo_utt/colourised.webp';
 import facilitiesImage from '../../images/facilities.jpg';
+import googleLogo from '../../images/logo_auth/Google.webp';
+import zaloLogo from '../../images/logo_auth/Zalo.png';
 import { setInMemoryAccessToken, signOutAll } from '../lib/supabase';
 import './auth.css';
 
@@ -136,6 +136,16 @@ export function mountAuthView(options: MountAuthViewOptions): () => void {
   };
 
   const mountFilledIcon = (slot: HTMLElement, iconName: string) => {
+    if (iconName === 'google' || iconName === 'zalo') {
+      slot.classList.add('hsr-vauth-provider-slot');
+      const img = el('img', 'hsr-vauth-provider-icon');
+      img.src = iconName === 'google' ? googleLogo : zaloLogo;
+      img.alt = '';
+      img.setAttribute('aria-hidden', 'true');
+      slot.appendChild(img);
+      return;
+    }
+
     const iconMap: Record<string, React.ReactElement> = {
       phone: React.createElement(PhoneFilled),
       idcard: React.createElement(IdcardFilled),
@@ -147,8 +157,6 @@ export function mountAuthView(options: MountAuthViewOptions): () => void {
       info: React.createElement(InfoCircleFilled),
       eye: React.createElement(EyeFilled),
       eyeOff: React.createElement(EyeInvisibleFilled),
-      google: React.createElement(GoogleCircleFilled),
-      zalo: React.createElement(MessageFilled),
     };
     const iconEl = iconMap[iconName];
     if (iconEl) {
