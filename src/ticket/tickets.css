@@ -509,6 +509,16 @@
   margin-bottom: 14px;
 }
 
+.hsr-vtkt-detail-head > div:first-child {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+.hsr-vtkt-detail-head > .hsr-vtkt-actions {
+  flex-shrink: 0;
+  flex-wrap: nowrap;
+}
+
 .hsr-vtkt-detail-badges {
   display: flex;
   align-items: center;
@@ -1313,7 +1323,11 @@
 
   .hsr-vtkt-detail-head > .hsr-vtkt-actions {
     width: 100%;
-    justify-content: space-between;
+    justify-content: flex-start;
+  }
+
+  .hsr-vtkt-detail-head > .hsr-vtkt-actions .hsr-vtkt-kebab-wrap {
+    margin-left: auto;
   }
 
   .hsr-vtkt-detail-head .hsr-vtkt-select {

@@ -2233,16 +2233,6 @@ export function mountTicketsView(options: MountTicketsViewOptions): () => void {
           STATUS_LABEL[selectedTicket.status]
         )
       );
-      if (selectedTicket.statusLocked) {
-        const lockBadge = el('span', 'hsr-vtkt-badge');
-        lockBadge.style.marginLeft = '6px';
-        lockBadge.style.gap = '4px';
-        const lockIc = el('span');
-        mountFilledIcon(lockIc, 'lock');
-        lockBadge.appendChild(lockIc);
-        lockBadge.appendChild(el('span', undefined, 'Đã khóa tình trạng'));
-        badgeRow.appendChild(lockBadge);
-      }
       detailLeft.appendChild(badgeRow);
       detailLeft.appendChild(el('h2', 'hsr-vtkt-detail-title', selectedTicket.subject));
 
@@ -2288,6 +2278,15 @@ export function mountTicketsView(options: MountTicketsViewOptions): () => void {
       const detailActions = el('div', 'hsr-vtkt-actions');
 
       if (role === 'admin') {
+        if (selectedTicket.statusLocked) {
+          const lockIcon = el('span', 'hsr-vtkt-badge');
+          lockIcon.title = 'Đã khóa tình trạng';
+          lockIcon.setAttribute('aria-label', 'Đã khóa tình trạng');
+          lockIcon.style.fontSize = '14px';
+          mountFilledIcon(lockIcon, 'lock');
+          detailActions.appendChild(lockIcon);
+        }
+
         const statusSel = el('select', 'hsr-vtkt-select');
         statusSel.disabled = updatingStatus;
         statusSel.setAttribute('aria-label', 'Trạng thái yêu cầu');
