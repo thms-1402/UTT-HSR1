@@ -15,6 +15,11 @@
   font-family: inherit;
 }
 
+.hsr-vauth-root strong,
+.hsr-vauth-root b {
+  font-weight: 700;
+}
+
 .hsr-vauth-header {
   width: 100%;
   background-color: #f8f9fa;

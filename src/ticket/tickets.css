@@ -16,6 +16,11 @@
   font-family: inherit;
 }
 
+.hsr-vtkt-root strong,
+.hsr-vtkt-root b {
+  font-weight: 700;
+}
+
 /* PDF.js site style navbar header (no extra bordering) */
 .hsr-vtkt-header {
   width: 100%;
