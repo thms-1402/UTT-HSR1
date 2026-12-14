@@ -570,7 +570,9 @@ export async function listAllAuthUsers(
 
 let cachedRegistryUserId: string | null = null;
 
-async function getRegistryUserCached(adminClient: SupabaseClient): Promise<User | null> {
+export async function getRegistryUserCached(
+  adminClient: SupabaseClient
+): Promise<User | null> {
   if (cachedRegistryUserId) {
     try {
       const { data, error } = await adminClient.auth.admin.getUserById(cachedRegistryUserId);
@@ -592,7 +594,7 @@ async function getRegistryUserCached(adminClient: SupabaseClient): Promise<User 
   return null;
 }
 
-async function getOrCreateGroupRegistryUser(adminClient: SupabaseClient): Promise<User> {
+export async function getOrCreateGroupRegistryUser(adminClient: SupabaseClient): Promise<User> {
   const existing = await getRegistryUserCached(adminClient);
   if (existing) return existing;
 

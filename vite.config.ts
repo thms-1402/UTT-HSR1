@@ -20,6 +20,7 @@ const API_ROUTE_MAP: Record<string, string> = {
   '/api/accounts/temp-groups': '/api/accounts.ts',
   '/api/accounts/sessions': '/api/accounts.ts',
   '/api/tickets': '/api/tickets.ts',
+  '/api/tickets/logs': '/api/tickets.ts',
   '/api/tickets/reply': '/api/tickets.ts',
   '/api/tickets/status': '/api/tickets.ts',
 };

@@ -16,6 +16,12 @@ import {
   loadFallbackLockedTicketIds,
   setFallbackTicketLocked,
 } from '../../_lib/tempAccountHelpers.js';
+import {
+  CATEGORY_LABELS_VI,
+  appendTicketActionLog,
+  deleteTicketActionLogs,
+  truncateLogText,
+} from '../../_lib/ticketLogHelpers.js';
 
 const VALID_CATEGORIES = new Set(['technical', 'account', 'simulation', 'other']);
 
@@ -345,6 +351,18 @@ export default async function handler(
       if (ctx.zaloId) linkedProviders.push('zalo');
       if (linkedProviders.length === 0) linkedProviders.push('google');
 
+      const catLabel = CATEGORY_LABELS_VI[category] || category;
+      await appendTicketActionLog(supabaseAdmin, {
+        ticketId: inserted.id,
+        actorId: ctx.user.id,
+        actorName: ctx.fullName || ctx.username,
+        actorRole: ctx.role,
+        action: 'ticket_created',
+        detail: `Tạo yêu cầu "${truncateLogText(subject, 90)}" (${catLabel})`,
+        targetId: inserted.id,
+        createdAt: String(inserted.created_at || new Date().toISOString()),
+      });
+
       sendJson(res, 201, {
         ticket: {
           ...inserted,
@@ -463,6 +481,32 @@ export default async function handler(
         }
       }
 
+      const editChanges: string[] = [];
+      if (patch.subject) {
+        editChanges.push(
+          `tiêu đề "${truncateLogText(String(ticket.subject || ''), 45)}" -> "${truncateLogText(patch.subject, 45)}"`
+        );
+      }
+      if (patch.category) {
+        editChanges.push(
+          `phân loại "${CATEGORY_LABELS_VI[String(ticket.category)] || ticket.category}" -> "${CATEGORY_LABELS_VI[patch.category] || patch.category}"`
+        );
+      }
+      if (patch.description) {
+        editChanges.push(`nội dung ("${truncateLogText(patch.description, 80)}")`);
+      }
+      if (editChanges.length > 0) {
+        await appendTicketActionLog(supabaseAdmin, {
+          ticketId: ticket.id,
+          actorId: ctx.user.id,
+          actorName: ctx.fullName || ctx.username,
+          actorRole: ctx.role,
+          action: 'ticket_edited',
+          detail: `Cập nhật ${editChanges.join('; ')}`,
+          targetId: ticket.id,
+        });
+      }
+
       sendJson(res, 200, {
         ok: true,
         id: ticket.id,
@@ -532,6 +576,7 @@ export default async function handler(
       if (!Object.prototype.hasOwnProperty.call(ticket, 'status_locked')) {
         await setFallbackTicketLocked(supabaseAdmin, ticket.id, false).catch(() => undefined);
       }
+      await deleteTicketActionLogs(supabaseAdmin, ticket.id);
 
       sendJson(res, 200, { ok: true, deletedId: ticket.id });
       return;

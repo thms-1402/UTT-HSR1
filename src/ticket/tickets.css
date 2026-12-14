@@ -1177,6 +1177,46 @@
   gap: 6px;
 }
 
+.hsr-vtkt-logs-modal {
+  max-width: 640px;
+}
+
+.hsr-vtkt-logs-subtitle {
+  margin: 0;
+  font-size: 13px;
+  color: #555555;
+  word-break: break-word;
+}
+
+.hsr-vtkt-logs-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 55vh;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.hsr-vtkt-log-action {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 2px;
+  background: #eceef2;
+  color: #222222;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.hsr-vtkt-root.is-dark .hsr-vtkt-logs-subtitle {
+  color: #b0b4be;
+}
+
+.hsr-vtkt-root.is-dark .hsr-vtkt-log-action {
+  background: #363943;
+  color: #e4e6eb;
+}
+
 .hsr-vtkt-root.is-dark .hsr-vtkt-kebab-btn {
   color: #b0b4be;
 }

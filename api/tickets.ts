@@ -5,6 +5,7 @@ import {
   type VercelRequestLike,
 } from './_lib/authHelpers.js';
 import ticketsIndexHandler from './_handlers/tickets/index.js';
+import ticketsLogsHandler from './_handlers/tickets/logs.js';
 import ticketsReplyHandler from './_handlers/tickets/reply.js';
 import ticketsStatusHandler from './_handlers/tickets/status.js';
 
@@ -13,6 +14,7 @@ const ROUTES: Record<
   (req: VercelRequestLike, res: ServerResponse) => Promise<void>
 > = {
   '': ticketsIndexHandler,
+  logs: ticketsLogsHandler,
   reply: ticketsReplyHandler,
   status: ticketsStatusHandler,
 };

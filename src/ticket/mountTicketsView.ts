@@ -3,6 +3,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { Spin } from 'antd';
 import {
   CaretLeftFilled,
+  ClockCircleFilled,
   CloseCircleFilled,
   ContactsFilled,
   DeleteFilled,
@@ -34,6 +35,27 @@ import './tickets.css';
 
 export type TicketStatus = 'open' | 'in_progress' | 'answered' | 'closed';
 export type TicketCategory = 'technical' | 'simulation' | 'account' | 'other';
+export type TicketLogActionType =
+  | 'ticket_created'
+  | 'ticket_edited'
+  | 'status_changed'
+  | 'status_locked'
+  | 'status_unlocked'
+  | 'reply_created'
+  | 'reply_edited'
+  | 'reply_deleted';
+
+export interface TicketActionLogItem {
+  id: string;
+  ticket_id: string;
+  actor_id: string;
+  actor_name: string;
+  actor_role: UserRole;
+  action: TicketLogActionType;
+  detail: string;
+  target_id?: string | null;
+  created_at: string;
+}
 
 export interface TicketCreatorProfile {
   id: string;
@@ -108,6 +130,17 @@ const CATEGORY_LABEL: Record<TicketCategory, string> = {
   simulation: 'Vấn đề mô phỏng',
   account: 'Góp ý sản phẩm',
   other: 'Khác',
+};
+
+const LOG_ACTION_LABEL: Record<TicketLogActionType, string> = {
+  ticket_created: 'Tạo yêu cầu',
+  ticket_edited: 'Chỉnh sửa yêu cầu',
+  status_changed: 'Đổi trạng thái',
+  status_locked: 'Khóa tình trạng',
+  status_unlocked: 'Mở khóa tình trạng',
+  reply_created: 'Gửi phản hồi',
+  reply_edited: 'Sửa phản hồi',
+  reply_deleted: 'Xóa phản hồi',
 };
 
 function el<K extends keyof HTMLElementTagNameMap>(
@@ -244,6 +277,7 @@ export function mountTicketsView(options: MountTicketsViewOptions): () => void {
       delete: React.createElement(DeleteFilled),
       lock: React.createElement(LockFilled),
       unlock: React.createElement(UnlockFilled),
+      history: React.createElement(ClockCircleFilled),
       google: React.createElement(GoogleCircleFilled),
       sun: React.createElement(SunFilled),
       moon: React.createElement(MoonFilled),
@@ -297,6 +331,10 @@ export function mountTicketsView(options: MountTicketsViewOptions): () => void {
   let replying = false;
   let updatingStatus = false;
   let updatingLock = false;
+  let logsModalTicket: SupportTicketItem | null = null;
+  let ticketLogs: TicketActionLogItem[] = [];
+  let loadingLogs = false;
+  let logsError: string | null = null;
   let lastSyncVersion = '';
   let syncInFlight = false;
   let scrollRepliesToBottom = false;
@@ -1123,6 +1161,51 @@ export function mountTicketsView(options: MountTicketsViewOptions): () => void {
     }
   };
 
+  const fetchTicketLogs = async (ticketId: string) => {
+    loadingLogs = true;
+    logsError = null;
+    render();
+
+    try {
+      const res = await fetch(
+        `/api/tickets/logs?ticketId=${encodeURIComponent(ticketId)}`,
+        {
+          method: 'GET',
+          credentials: 'same-origin',
+          cache: 'no-store',
+        }
+      );
+      if (res.status === 401) {
+        onUnauthorized?.();
+        return;
+      }
+      const data = (await res.json()) as {
+        error?: string;
+        logs?: TicketActionLogItem[];
+      };
+      if (!res.ok) {
+        throw new Error(data.error || 'Không thể tải lịch sử trò chuyện.');
+      }
+      if (logsModalTicket?.id === ticketId) {
+        ticketLogs = Array.isArray(data.logs) ? data.logs : [];
+      }
+    } catch (err) {
+      if (logsModalTicket?.id === ticketId) {
+        logsError = err instanceof Error ? err.message : 'Tải lịch sử thất bại.';
+      }
+    } finally {
+      loadingLogs = false;
+      if (!destroyed) render();
+    }
+  };
+
+  const openTicketLogsModal = (ticket: SupportTicketItem) => {
+    logsModalTicket = ticket;
+    ticketLogs = [];
+    logsError = null;
+    void fetchTicketLogs(ticket.id);
+  };
+
   const renderProfilePopup = (rootEl: HTMLElement) => {
     if (!activeProfilePopup) return;
     const { profile, anchorRect } = activeProfilePopup;
@@ -1719,6 +1802,128 @@ export function mountTicketsView(options: MountTicketsViewOptions): () => void {
 
     foot.appendChild(cancelBtn);
     foot.appendChild(delBtn);
+    body.appendChild(foot);
+    modal.appendChild(body);
+    backdrop.appendChild(modal);
+    rootEl.appendChild(backdrop);
+  };
+
+  const renderTicketLogsModal = (rootEl: HTMLElement) => {
+    if (!logsModalTicket) return;
+    const currentTicket = logsModalTicket;
+
+    const backdrop = el('div', 'hsr-vtkt-modal-backdrop');
+    backdrop.addEventListener('click', () => {
+      logsModalTicket = null;
+      ticketLogs = [];
+      logsError = null;
+      render();
+    });
+
+    const modal = el('div', 'hsr-vtkt-modal hsr-vtkt-logs-modal');
+    modal.addEventListener('click', (e) => e.stopPropagation());
+
+    const head = el('div', 'hsr-vtkt-modal-head');
+    head.appendChild(
+      el('h3', 'hsr-vtkt-modal-title', `Lịch sử trò chuyện - ${currentTicket.ticket_code}`)
+    );
+
+    const closeBtn = el('button', 'hsr-vtkt-icon-btn');
+    closeBtn.type = 'button';
+    closeBtn.setAttribute('aria-label', 'Đóng');
+    const closeSlot = el('span');
+    mountFilledIcon(closeSlot, 'close');
+    closeBtn.appendChild(closeSlot);
+    closeBtn.addEventListener('click', () => {
+      logsModalTicket = null;
+      ticketLogs = [];
+      logsError = null;
+      render();
+    });
+    head.appendChild(closeBtn);
+    modal.appendChild(head);
+
+    const body = el('div', 'hsr-vtkt-modal-body');
+    body.appendChild(el('p', 'hsr-vtkt-logs-subtitle', currentTicket.subject));
+
+    if (logsError) {
+      const errBox = el('div', 'hsr-vtkt-banner');
+      errBox.style.marginBottom = '0';
+      const left = el('div', 'hsr-vtkt-banner-left');
+      const iconSlot = el('span');
+      mountFilledIcon(iconSlot, 'error');
+      left.appendChild(iconSlot);
+      left.appendChild(el('span', undefined, logsError));
+      errBox.appendChild(left);
+      body.appendChild(errBox);
+    }
+
+    if (loadingLogs) {
+      const loadingBox = el('div', 'hsr-vtkt-empty');
+      loadingBox.style.minHeight = '140px';
+      const spinSlot = el('span');
+      mountSpin(spinSlot, 'medium');
+      loadingBox.appendChild(spinSlot);
+      loadingBox.appendChild(el('span', undefined, 'Đang tải lịch sử thao tác...'));
+      body.appendChild(loadingBox);
+    } else if (ticketLogs.length === 0) {
+      const emptyBox = el('div', 'hsr-vtkt-empty');
+      emptyBox.style.minHeight = '120px';
+      emptyBox.appendChild(el('span', undefined, 'Chưa có lịch sử thao tác nào.'));
+      body.appendChild(emptyBox);
+    } else {
+      const list = el('div', 'hsr-vtkt-logs-list');
+      for (const entry of ticketLogs) {
+        const isAdminEntry = entry.actor_role === 'admin';
+        const row = el('div', `hsr-vtkt-reply${isAdminEntry ? ' is-admin' : ''}`);
+        const rowHead = el('div', 'hsr-vtkt-reply-head');
+
+        const actorWrap = el('div', 'hsr-vtkt-reply-author');
+        actorWrap.appendChild(
+          el('strong', undefined, entry.actor_name || (isAdminEntry ? 'Quản trị viên' : 'Người dùng'))
+        );
+        actorWrap.appendChild(
+          el('span', 'hsr-vtkt-role-inline', isAdminEntry ? '(Admin)' : '(Người dùng)')
+        );
+        actorWrap.appendChild(
+          el(
+            'span',
+            'hsr-vtkt-log-action',
+            LOG_ACTION_LABEL[entry.action] || entry.action
+          )
+        );
+        rowHead.appendChild(actorWrap);
+
+        rowHead.appendChild(el('span', undefined, formatDateTime(entry.created_at)));
+        row.appendChild(rowHead);
+
+        if (entry.detail) {
+          row.appendChild(el('div', 'hsr-vtkt-reply-body', entry.detail));
+        }
+        list.appendChild(row);
+      }
+      body.appendChild(list);
+    }
+
+    const foot = el('div', 'hsr-vtkt-modal-foot');
+    const refreshBtn = el('button', 'hsr-vtkt-btn', loadingLogs ? 'Đang tải...' : 'Làm mới');
+    refreshBtn.type = 'button';
+    refreshBtn.disabled = loadingLogs;
+    refreshBtn.addEventListener('click', () => {
+      void fetchTicketLogs(currentTicket.id);
+    });
+
+    const closeFooterBtn = el('button', 'hsr-vtkt-btn is-active', 'Đóng');
+    closeFooterBtn.type = 'button';
+    closeFooterBtn.addEventListener('click', () => {
+      logsModalTicket = null;
+      ticketLogs = [];
+      logsError = null;
+      render();
+    });
+
+    foot.appendChild(refreshBtn);
+    foot.appendChild(closeFooterBtn);
     body.appendChild(foot);
     modal.appendChild(body);
     backdrop.appendChild(modal);
@@ -2360,6 +2565,14 @@ export function mountTicketsView(options: MountTicketsViewOptions): () => void {
                         void handleToggleStatusLock(selectedTicket.id, !isLocked);
                       },
                     },
+                    {
+                      icon: 'history',
+                      label: 'Lịch sử trò chuyện',
+                      title: 'Xem nhật ký thao tác và trao đổi giữa người dùng và quản trị viên',
+                      onClick: () => {
+                        openTicketLogsModal(selectedTicket);
+                      },
+                    },
                   ]
                 : undefined,
             onDelete: () => {
@@ -2595,6 +2808,7 @@ export function mountTicketsView(options: MountTicketsViewOptions): () => void {
     });
 
     renderDeleteTargetModal(rootEl);
+    renderTicketLogsModal(rootEl);
     renderEditProfileModal(rootEl);
     renderProfilePopup(rootEl);
 

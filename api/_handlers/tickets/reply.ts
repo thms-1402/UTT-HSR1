@@ -10,6 +10,11 @@ import {
   type VercelRequestLike,
 } from '../../_lib/authHelpers.js';
 import { resolveAppSession } from '../../_lib/sessionStore.js';
+import {
+  STATUS_LABELS_VI,
+  appendTicketActionLog,
+  truncateLogText,
+} from '../../_lib/ticketLogHelpers.js';
 
 async function resolveAuthorizedReply(
   adminClient: ReturnType<typeof getSupabaseAdmin>,
@@ -17,15 +22,21 @@ async function resolveAuthorizedReply(
   ctx: { role: string; user: { id: string } },
   actionLabel: 'chỉnh sửa' | 'xóa'
 ): Promise<
-  | {
-      reply: { id: string; ticket_id: string; author_id: string; message: string };
+    | {
+      reply: {
+        id: string;
+        ticket_id: string;
+        author_id: string;
+        author_name?: string;
+        message: string;
+      };
       ticket: { id: string; user_id: string; status: string };
     }
   | { statusCode: number; error: string }
 > {
   const { data: existingReply, error: replyErr } = await adminClient
     .from('ticket_replies')
-    .select('id, ticket_id, author_id, message')
+    .select('id, ticket_id, author_id, author_name, message')
     .eq('id', replyId)
     .maybeSingle();
 
@@ -186,6 +197,31 @@ export default async function handler(
         true
       );
 
+      await appendTicketActionLog(supabaseAdmin, {
+        ticketId: ticket.id,
+        actorId: ctx.user.id,
+        actorName: ctx.fullName || ctx.username,
+        actorRole: ctx.role,
+        action: 'reply_created',
+        detail: `Nội dung: "${truncateLogText(message, 120)}"`,
+        targetId: String(reply.id),
+        createdAt: String(reply.created_at || new Date().toISOString()),
+      });
+
+      if (nextStatus !== ticket.status) {
+        const fromLabel = STATUS_LABELS_VI[ticket.status] || ticket.status;
+        const toLabel = STATUS_LABELS_VI[nextStatus] || nextStatus;
+        await appendTicketActionLog(supabaseAdmin, {
+          ticketId: ticket.id,
+          actorId: ctx.user.id,
+          actorName: ctx.fullName || ctx.username,
+          actorRole: ctx.role,
+          action: 'status_changed',
+          detail: `${fromLabel} -> ${toLabel}`,
+          targetId: ticket.id,
+        });
+      }
+
       sendJson(res, 201, {
         reply,
         status: nextStatus,
@@ -241,6 +277,17 @@ export default async function handler(
       const markAdmin = ctx.role === 'admin';
       await updateSupportTicketSafely(supabaseAdmin, authRes.ticket.id, {}, markAdmin, true);
 
+      await appendTicketActionLog(supabaseAdmin, {
+        ticketId: authRes.ticket.id,
+        actorId: ctx.user.id,
+        actorName: ctx.fullName || ctx.username,
+        actorRole: ctx.role,
+        action: 'reply_edited',
+        detail: `"${truncateLogText(authRes.reply.message, 60)}" -> "${truncateLogText(message, 60)}"`,
+        targetId: authRes.reply.id,
+        createdAt: updatedAt,
+      });
+
       sendJson(res, 200, {
         ok: true,
         id: authRes.reply.id,
@@ -285,6 +332,17 @@ export default async function handler(
 
     const markAdmin = ctx.role === 'admin';
     await updateSupportTicketSafely(supabaseAdmin, authRes.ticket.id, {}, markAdmin, true);
+
+    const authorTag = authRes.reply.author_name ? ` của ${authRes.reply.author_name}` : '';
+    await appendTicketActionLog(supabaseAdmin, {
+      ticketId: authRes.ticket.id,
+      actorId: ctx.user.id,
+      actorName: ctx.fullName || ctx.username,
+      actorRole: ctx.role,
+      action: 'reply_deleted',
+      detail: `Đã xóa phản hồi${authorTag}: "${truncateLogText(authRes.reply.message, 100)}"`,
+      targetId: authRes.reply.id,
+    });
 
     sendJson(res, 200, {
       ok: true,

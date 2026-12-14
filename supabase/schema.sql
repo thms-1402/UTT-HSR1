@@ -151,6 +151,21 @@ alter table public.ticket_replies add column if not exists updated_at timestampt
 
 create index if not exists idx_ticket_replies_ticket_id on public.ticket_replies (ticket_id, created_at asc);
 
+-- 5b. Ticket action logs (audit trail between user and admin)
+create table if not exists public.ticket_logs (
+  id uuid primary key default gen_random_uuid(),
+  ticket_id uuid not null references public.support_tickets (id) on delete cascade,
+  actor_id uuid references auth.users (id) on delete set null,
+  actor_name text not null default '',
+  actor_role text not null default 'normal' check (actor_role in ('normal', 'admin')),
+  action text not null,
+  detail text not null default '',
+  target_id text,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_ticket_logs_ticket_id on public.ticket_logs (ticket_id, created_at asc);
+
 -- 6. Updated-at helper trigger
 create or replace function public.touch_updated_at()
 returns trigger
@@ -284,6 +299,7 @@ alter table public.app_sessions enable row level security;
 alter table public.oauth_flows enable row level security;
 alter table public.support_tickets enable row level security;
 alter table public.ticket_replies enable row level security;
+alter table public.ticket_logs enable row level security;
 alter table public.temporary_accounts enable row level security;
 alter table public.temporary_account_groups enable row level security;
 
@@ -341,6 +357,11 @@ with check (
     )
   )
 );
+
+drop policy if exists "Admin read all ticket logs" on public.ticket_logs;
+create policy "Admin read all ticket logs"
+on public.ticket_logs for select
+using (public.is_admin());
 
 -- To promote an existing account to Admin user, run:
 -- update public.users set role = 'admin' where username = 'your_gmail_or_phone';

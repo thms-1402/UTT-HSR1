@@ -14,6 +14,10 @@ import {
   loadFallbackLockedTicketIds,
   setFallbackTicketLocked,
 } from '../../_lib/tempAccountHelpers.js';
+import {
+  STATUS_LABELS_VI,
+  appendTicketActionLog,
+} from '../../_lib/ticketLogHelpers.js';
 
 const VALID_STATUSES = new Set(['open', 'in_progress', 'answered', 'closed']);
 
@@ -133,6 +137,33 @@ export default async function handler(
       if (hasStatusLocked && (statusLockedDropped || !hasStatusLockedCol)) {
         await setFallbackTicketLocked(supabaseAdmin, ticket.id, Boolean(body.statusLocked));
       }
+    }
+
+    if (statusChanged) {
+      const fromLabel = STATUS_LABELS_VI[String(ticket.status)] || String(ticket.status);
+      const toLabel = STATUS_LABELS_VI[status] || status;
+      await appendTicketActionLog(supabaseAdmin, {
+        ticketId: ticket.id,
+        actorId: ctx.user.id,
+        actorName: ctx.fullName || ctx.username,
+        actorRole: ctx.role,
+        action: 'status_changed',
+        detail: `${fromLabel} -> ${toLabel}`,
+        targetId: ticket.id,
+      });
+    }
+
+    if (lockChanged) {
+      const nextLocked = Boolean(body.statusLocked);
+      await appendTicketActionLog(supabaseAdmin, {
+        ticketId: ticket.id,
+        actorId: ctx.user.id,
+        actorName: ctx.fullName || ctx.username,
+        actorRole: ctx.role,
+        action: nextLocked ? 'status_locked' : 'status_unlocked',
+        detail: nextLocked ? 'Đã khóa tình trạng yêu cầu' : 'Đã mở khóa tình trạng yêu cầu',
+        targetId: ticket.id,
+      });
     }
 
     sendJson(res, 200, {
