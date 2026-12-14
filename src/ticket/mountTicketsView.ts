@@ -1730,6 +1730,14 @@ export function mountTicketsView(options: MountTicketsViewOptions): () => void {
     ariaLabel: string;
     onEdit: () => void;
     onDelete: () => void;
+    extraItems?: Array<{
+      icon: string;
+      label: string;
+      disabled?: boolean;
+      title?: string;
+      danger?: boolean;
+      onClick: () => void;
+    }>;
   }): HTMLElement => {
     const isOpen = activeKebabKey === opts.menuKey;
     const wrap = el('div', 'hsr-vtkt-kebab-wrap');
@@ -1774,6 +1782,28 @@ export function mountTicketsView(options: MountTicketsViewOptions): () => void {
         opts.onEdit();
       });
       menu.appendChild(editItem);
+
+      if (opts.extraItems && opts.extraItems.length > 0) {
+        for (const extra of opts.extraItems) {
+          const itemBtn = el(
+            'button',
+            `hsr-vtkt-menu-item${extra.danger ? ' is-danger' : ''}`
+          );
+          itemBtn.type = 'button';
+          itemBtn.setAttribute('role', 'menuitem');
+          itemBtn.disabled = Boolean(extra.disabled);
+          if (extra.title) itemBtn.title = extra.title;
+          const icSlot = el('span', 'hsr-vtkt-menu-icon');
+          mountFilledIcon(icSlot, extra.icon);
+          itemBtn.appendChild(icSlot);
+          itemBtn.appendChild(el('span', undefined, extra.label));
+          itemBtn.addEventListener('click', () => {
+            activeKebabKey = null;
+            extra.onClick();
+          });
+          menu.appendChild(itemBtn);
+        }
+      }
 
       const delItem = el('button', 'hsr-vtkt-menu-item is-danger');
       delItem.type = 'button';
@@ -2271,35 +2301,6 @@ export function mountTicketsView(options: MountTicketsViewOptions): () => void {
           void handleStatusChange(selectedTicket.id, statusSel.value as TicketStatus);
         });
         detailActions.appendChild(statusSel);
-
-        const isLocked = Boolean(selectedTicket.statusLocked);
-        const lockBtn = el(
-          'button',
-          `hsr-vtkt-btn is-sm${isLocked ? ' is-active' : ''}`
-        );
-        lockBtn.type = 'button';
-        lockBtn.disabled = updatingLock;
-        lockBtn.title = isLocked
-          ? 'Mở khóa để người dùng có thể thay đổi hoặc mở lại tình trạng yêu cầu'
-          : 'Khóa tình trạng để người dùng không thể tự đóng hoặc mở lại yêu cầu';
-        const lockSlot = el('span');
-        mountFilledIcon(lockSlot, isLocked ? 'unlock' : 'lock');
-        lockBtn.appendChild(lockSlot);
-        lockBtn.appendChild(
-          el(
-            'span',
-            undefined,
-            updatingLock
-              ? 'Đang cập nhật...'
-              : isLocked
-                ? 'Mở khóa tình trạng'
-                : 'Khóa tình trạng'
-          )
-        );
-        lockBtn.addEventListener('click', () => {
-          void handleToggleStatusLock(selectedTicket.id, !isLocked);
-        });
-        detailActions.appendChild(lockBtn);
       } else if (selectedTicket.statusLocked) {
         const lockedBtn = el('button', 'hsr-vtkt-btn is-sm');
         lockedBtn.type = 'button';
@@ -2336,11 +2337,32 @@ export function mountTicketsView(options: MountTicketsViewOptions): () => void {
       }
 
       if (canModifyTicket) {
+        const isLocked = Boolean(selectedTicket.statusLocked);
         detailActions.appendChild(
           createKebabMenu({
             menuKey: `ticket:${selectedTicket.id}`,
             ariaLabel: 'Tùy chọn yêu cầu',
             onEdit: () => openEditTicketModal(selectedTicket),
+            extraItems:
+              role === 'admin'
+                ? [
+                    {
+                      icon: isLocked ? 'unlock' : 'lock',
+                      label: updatingLock
+                        ? 'Đang cập nhật...'
+                        : isLocked
+                          ? 'Mở khóa tình trạng'
+                          : 'Khóa tình trạng',
+                      disabled: updatingLock,
+                      title: isLocked
+                        ? 'Mở khóa để người dùng có thể thay đổi hoặc mở lại tình trạng yêu cầu'
+                        : 'Khóa tình trạng để người dùng không thể tự đóng hoặc mở lại yêu cầu',
+                      onClick: () => {
+                        void handleToggleStatusLock(selectedTicket.id, !isLocked);
+                      },
+                    },
+                  ]
+                : undefined,
             onDelete: () => {
               deleteConfirmTarget = { kind: 'ticket', ticket: selectedTicket };
               deleteTargetError = null;

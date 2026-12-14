@@ -1140,6 +1140,7 @@
   padding: 7px 12px;
   font-size: 13px;
   gap: 8px;
+  white-space: nowrap;
 }
 
 .hsr-vtkt-reply-head-right {
