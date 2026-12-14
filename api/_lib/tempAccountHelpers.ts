@@ -53,12 +53,32 @@ export interface TempAccountRecord {
   createdAt: string;
 }
 
+export const SITE_TIMEZONE = 'Asia/Ho_Chi_Minh';
+
+export function formatDateTimeGmt7(iso: string): string {
+  return new Date(iso).toLocaleString('vi-VN', {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour12: false,
+    timeZone: SITE_TIMEZONE,
+  });
+}
+
 export function parseOptionalIsoDate(raw: unknown): string | null | 'invalid' {
   if (raw === null || raw === undefined || raw === '') return null;
   if (typeof raw !== 'string') return 'invalid';
   const trimmed = raw.trim();
   if (!trimmed) return null;
-  const d = new Date(trimmed);
+  // Interpret bare ISO-like datetimes without an explicit offset as GMT+7.
+  const bareDateTimeMatch = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/.test(
+    trimmed
+  );
+  const normalized = bareDateTimeMatch ? `${trimmed.replace(' ', 'T')}+07:00` : trimmed;
+  const d = new Date(normalized);
   if (Number.isNaN(d.getTime())) return 'invalid';
   return d.toISOString();
 }
@@ -269,9 +289,7 @@ export function validateTempAccountAccess(
   if (record.activationAt) {
     const actMs = new Date(record.activationAt).getTime();
     if (!Number.isNaN(actMs) && nowMs < actMs) {
-      const formatted = new Date(record.activationAt).toLocaleString('vi-VN', {
-        hour12: false,
-      });
+      const formatted = formatDateTimeGmt7(record.activationAt);
       return {
         ok: false,
         reason: `Tài khoản tạm thời chưa đến thời gian kích hoạt (mở từ ${formatted}).`,

@@ -65,9 +65,36 @@ import {
   UsergroupAddOutlined,
 } from '@ant-design/icons';
 import dayjs, { type Dayjs } from 'dayjs';
+import utc from 'dayjs/plugin/utc';
+import timezone from 'dayjs/plugin/timezone';
 import logoColourised from '../../logo_utt/colourised.webp';
 import logoWhite from '../../logo_utt/White.webp';
 import type { AuthenticatedUserProfile, UserRole } from '../lib/supabase';
+import { SITE_TIMEZONE, formatDateTimeGmt7 } from '../lib/timezone';
+
+dayjs.extend(utc);
+dayjs.extend(timezone);
+dayjs.tz.setDefault(SITE_TIMEZONE);
+
+function nowGmt7(): Dayjs {
+  return dayjs().tz(SITE_TIMEZONE);
+}
+
+function toGmt7Dayjs(iso: string): Dayjs {
+  return dayjs(iso).tz(SITE_TIMEZONE);
+}
+
+function toGmt7Iso(d: Dayjs): string {
+  const tzName = (d as unknown as { $x?: { $timezone?: string } }).$x?.$timezone;
+  if (tzName === SITE_TIMEZONE) {
+    return d.toISOString();
+  }
+  return dayjs.tz(d.format('YYYY-MM-DD HH:mm:ss.SSS'), SITE_TIMEZONE).toISOString();
+}
+
+function toGmt7Epoch(d: Dayjs): number {
+  return new Date(toGmt7Iso(d)).getTime();
+}
 
 export type TempAccountStatus =
   | 'pending_activation'
@@ -171,17 +198,7 @@ export interface AccountsManagementPageProps {
 }
 
 function formatDateTime(iso?: string | null): string {
-  if (!iso) return '—';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '—';
-  return d.toLocaleString('vi-VN', {
-    hour: '2-digit',
-    minute: '2-digit',
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-    hour12: false,
-  });
+  return formatDateTimeGmt7(iso, { emptyValue: '—' });
 }
 
 function renderTempStatusTag(status?: TempAccountStatus | null) {
@@ -650,7 +667,7 @@ export const AccountsManagementPage: React.FC<AccountsManagementPageProps> = ({
       groupSelection: 'none',
       newGroupName: '',
       activationAt: null,
-      expiresAt: dayjs().add(24, 'hour'),
+      expiresAt: nowGmt7().add(24, 'hour'),
       advancedSecurity: false,
       maxSessions: 1,
       sessionTtlMinutes: 480,
@@ -669,8 +686,8 @@ export const AccountsManagementPage: React.FC<AccountsManagementPageProps> = ({
       role: rec.role,
       groupSelection: rec.groupId || 'none',
       newGroupName: '',
-      activationAt: rec.activationAt ? dayjs(rec.activationAt) : null,
-      expiresAt: dayjs(rec.expiresAt),
+      activationAt: rec.activationAt ? toGmt7Dayjs(rec.activationAt) : null,
+      expiresAt: toGmt7Dayjs(rec.expiresAt),
       advancedSecurity: Boolean(rec.advancedSecurity),
       maxSessions: rec.maxSessions,
       sessionTtlMinutes: rec.sessionTtlMinutes,
@@ -699,7 +716,7 @@ export const AccountsManagementPage: React.FC<AccountsManagementPageProps> = ({
       message.error('Vui lòng chọn ngày giờ hết hạn.');
       return;
     }
-    if (values.activationAt && !values.expiresAt.isAfter(values.activationAt)) {
+    if (values.activationAt && toGmt7Epoch(values.expiresAt) <= toGmt7Epoch(values.activationAt)) {
       message.error('Thời gian hết hạn phải nằm sau thời gian kích hoạt.');
       return;
     }
@@ -726,8 +743,8 @@ export const AccountsManagementPage: React.FC<AccountsManagementPageProps> = ({
             role: values.role,
             groupId,
             newGroupName: newGroupName || undefined,
-            activationAt: values.activationAt ? values.activationAt.toISOString() : null,
-            expiresAt: values.expiresAt.toISOString(),
+            activationAt: values.activationAt ? toGmt7Iso(values.activationAt) : null,
+            expiresAt: toGmt7Iso(values.expiresAt),
             advancedSecurity: useAdvanced,
             maxSessions: useAdvanced ? values.maxSessions : 1,
             sessionTtlMinutes: useAdvanced ? values.sessionTtlMinutes : 480,
@@ -757,7 +774,7 @@ export const AccountsManagementPage: React.FC<AccountsManagementPageProps> = ({
         setCreatedCredentials({
           ...data.credentials,
           activationAt: data.tempAccount?.activationAt ?? null,
-          expiresAt: data.tempAccount?.expiresAt || values.expiresAt.toISOString(),
+          expiresAt: data.tempAccount?.expiresAt || toGmt7Iso(values.expiresAt),
         });
         message.success('Đã tạo tài khoản tạm thời thành công.');
         await fetchAllData();
@@ -772,8 +789,8 @@ export const AccountsManagementPage: React.FC<AccountsManagementPageProps> = ({
             role: values.role,
             groupId,
             newGroupName: newGroupName || undefined,
-            activationAt: values.activationAt ? values.activationAt.toISOString() : null,
-            expiresAt: values.expiresAt.toISOString(),
+            activationAt: values.activationAt ? toGmt7Iso(values.activationAt) : null,
+            expiresAt: toGmt7Iso(values.expiresAt),
             advancedSecurity: useAdvanced,
             maxSessions: useAdvanced ? values.maxSessions : editingTempTarget.maxSessions,
             sessionTtlMinutes: useAdvanced
@@ -809,7 +826,7 @@ export const AccountsManagementPage: React.FC<AccountsManagementPageProps> = ({
     groupForm.setFieldsValue({
       name: '',
       activationAt: null,
-      expiresAt: dayjs().add(24, 'hour'),
+      expiresAt: nowGmt7().add(24, 'hour'),
       note: '',
       memberUserIds: [],
     });
@@ -820,8 +837,8 @@ export const AccountsManagementPage: React.FC<AccountsManagementPageProps> = ({
     setGroupModalMode('edit');
     groupForm.setFieldsValue({
       name: grp.name,
-      activationAt: grp.activationAt ? dayjs(grp.activationAt) : null,
-      expiresAt: dayjs(grp.expiresAt),
+      activationAt: grp.activationAt ? toGmt7Dayjs(grp.activationAt) : null,
+      expiresAt: toGmt7Dayjs(grp.expiresAt),
       note: grp.note || '',
       memberUserIds:
         grp.memberUserIds ||
@@ -840,7 +857,7 @@ export const AccountsManagementPage: React.FC<AccountsManagementPageProps> = ({
       message.error('Vui lòng chọn ngày giờ hết hạn cho nhóm.');
       return;
     }
-    if (values.activationAt && !values.expiresAt.isAfter(values.activationAt)) {
+    if (values.activationAt && toGmt7Epoch(values.expiresAt) <= toGmt7Epoch(values.activationAt)) {
       message.error('Ngày hết hạn phải sau ngày kích hoạt.');
       return;
     }
@@ -855,8 +872,8 @@ export const AccountsManagementPage: React.FC<AccountsManagementPageProps> = ({
         body: JSON.stringify({
           ...(isEdit ? { groupId: editingGroupTarget.id } : {}),
           name: values.name,
-          activationAt: values.activationAt ? values.activationAt.toISOString() : null,
-          expiresAt: values.expiresAt.toISOString(),
+          activationAt: values.activationAt ? toGmt7Iso(values.activationAt) : null,
+          expiresAt: toGmt7Iso(values.expiresAt),
           note: values.note || '',
           memberUserIds: values.memberUserIds || [],
         }),
@@ -935,7 +952,7 @@ export const AccountsManagementPage: React.FC<AccountsManagementPageProps> = ({
       newGroupName: '',
       role: 'normal',
       activationAt: null,
-      expiresAt: dayjs().add(24, 'hour'),
+      expiresAt: nowGmt7().add(24, 'hour'),
       advancedSecurity: false,
       maxSessions: 1,
       sessionTtlMinutes: 480,
@@ -1029,8 +1046,8 @@ export const AccountsManagementPage: React.FC<AccountsManagementPageProps> = ({
           groupId,
           newGroupName: newGroupName || undefined,
           role: values.role,
-          activationAt: values.activationAt ? values.activationAt.toISOString() : null,
-          expiresAt: values.expiresAt.toISOString(),
+          activationAt: values.activationAt ? toGmt7Iso(values.activationAt) : null,
+          expiresAt: toGmt7Iso(values.expiresAt),
           advancedSecurity: useAdvanced,
           maxSessions: useAdvanced ? values.maxSessions : 1,
           sessionTtlMinutes: useAdvanced ? values.sessionTtlMinutes : 480,
@@ -1241,7 +1258,7 @@ export const AccountsManagementPage: React.FC<AccountsManagementPageProps> = ({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `accounts-${dayjs().format('YYYYMMDD-HHmmss')}.csv`;
+    a.download = `accounts-${nowGmt7().format('YYYYMMDD-HHmmss')}.csv`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
@@ -2969,8 +2986,8 @@ export const AccountsManagementPage: React.FC<AccountsManagementPageProps> = ({
                     const matched = tempGroups.find((g) => g.id === val);
                     if (matched) {
                       tempForm.setFieldsValue({
-                        activationAt: matched.activationAt ? dayjs(matched.activationAt) : null,
-                        expiresAt: dayjs(matched.expiresAt),
+                        activationAt: matched.activationAt ? toGmt7Dayjs(matched.activationAt) : null,
+                        expiresAt: toGmt7Dayjs(matched.expiresAt),
                       });
                     }
                   }}
@@ -3052,7 +3069,7 @@ export const AccountsManagementPage: React.FC<AccountsManagementPageProps> = ({
                                 type="link"
                                 style={{ padding: 0, height: 'auto' }}
                                 onClick={() =>
-                                  tempForm.setFieldValue('expiresAt', dayjs().add(1, 'hour'))
+                                  tempForm.setFieldValue('expiresAt', nowGmt7().add(1, 'hour'))
                                 }
                               >
                                 +1 giờ
@@ -3062,7 +3079,7 @@ export const AccountsManagementPage: React.FC<AccountsManagementPageProps> = ({
                                 type="link"
                                 style={{ padding: 0, height: 'auto' }}
                                 onClick={() =>
-                                  tempForm.setFieldValue('expiresAt', dayjs().add(24, 'hour'))
+                                  tempForm.setFieldValue('expiresAt', nowGmt7().add(24, 'hour'))
                                 }
                               >
                                 +24 giờ
@@ -3072,7 +3089,7 @@ export const AccountsManagementPage: React.FC<AccountsManagementPageProps> = ({
                                 type="link"
                                 style={{ padding: 0, height: 'auto' }}
                                 onClick={() =>
-                                  tempForm.setFieldValue('expiresAt', dayjs().add(7, 'day'))
+                                  tempForm.setFieldValue('expiresAt', nowGmt7().add(7, 'day'))
                                 }
                               >
                                 +7 ngày
@@ -3404,8 +3421,8 @@ export const AccountsManagementPage: React.FC<AccountsManagementPageProps> = ({
                     const matched = tempGroups.find((g) => g.id === val);
                     if (matched) {
                       bulkTempForm.setFieldsValue({
-                        activationAt: matched.activationAt ? dayjs(matched.activationAt) : null,
-                        expiresAt: dayjs(matched.expiresAt),
+                        activationAt: matched.activationAt ? toGmt7Dayjs(matched.activationAt) : null,
+                        expiresAt: toGmt7Dayjs(matched.expiresAt),
                       });
                     }
                   }}

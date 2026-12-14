@@ -27,6 +27,7 @@ import {
   unlinkUserProvider,
 } from '../lib/profileHelpers';
 import type { AuthenticatedUserProfile, UserRole } from '../lib/supabase';
+import { formatDateGmt7, formatDateTimeGmt7 } from '../lib/timezone';
 import './tickets.css';
 
 export type TicketStatus = 'open' | 'in_progress' | 'answered' | 'closed';
@@ -118,32 +119,11 @@ function el<K extends keyof HTMLElementTagNameMap>(
 }
 
 function formatDateTime(iso?: string): string {
-  if (!iso) return '';
-  try {
-    return new Date(iso).toLocaleString('vi-VN', {
-      hour12: false,
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-    });
-  } catch {
-    return iso;
-  }
+  return formatDateTimeGmt7(iso, { emptyValue: '', fallbackRaw: true });
 }
 
 function formatJoinedDate(iso?: string): string {
-  if (!iso) return '';
-  try {
-    return new Date(iso).toLocaleDateString('vi-VN', {
-      day: '2-digit',
-      month: '2-digit',
-      year: 'numeric',
-    });
-  } catch {
-    return iso;
-  }
+  return formatDateGmt7(iso, { emptyValue: '', fallbackRaw: true });
 }
 
 function formatRelativeTime(iso?: string): string {

@@ -19,6 +19,7 @@ import {
   verifySupabaseSession,
   type AuthenticatedUserProfile,
 } from './lib/supabase';
+import { formatTimeGmt7 } from './lib/timezone';
 
 let brakingCurvePromise: Promise<{
   default: typeof import('./components/BrakingCurveCard').BrakingCurveCard;
@@ -119,7 +120,7 @@ interface SerialPortLike {
 }
 
 function nowTimeStr(): string {
-  return new Date().toLocaleTimeString('vi-VN', { hour12: false });
+  return formatTimeGmt7();
 }
 
 function makeLogEntry(
