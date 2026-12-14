@@ -643,18 +643,28 @@ export async function updateSupportTicketSafely(
   markAdminTouched: boolean,
   skipSelect = false
 ) {
-  const base = {
+  const base: Record<string, unknown> = {
     ...payload,
     updated_at: new Date().toISOString(),
   };
-  const updateBody = markAdminTouched ? { ...base, admin_touched: true } : base;
+  const updateBody: Record<string, unknown> = markAdminTouched
+    ? { ...base, admin_touched: true }
+    : base;
+  const fallbackBody: Record<string, unknown> = { ...base };
+  delete fallbackBody.admin_touched;
+  delete fallbackBody.status_locked;
 
   if (skipSelect) {
     let res = await adminClient.from('support_tickets').update(updateBody).eq('id', ticketId);
-    if (res.error && markAdminTouched && isMissingSchemaError(res.error)) {
-      res = await adminClient.from('support_tickets').update(base).eq('id', ticketId);
+    if (res.error && isMissingSchemaError(res.error)) {
+      res = await adminClient.from('support_tickets').update(fallbackBody).eq('id', ticketId);
+      return {
+        data: null,
+        error: res.error,
+        statusLockedDropped: !res.error && 'status_locked' in payload,
+      };
     }
-    return { data: null, error: res.error };
+    return { data: null, error: res.error, statusLockedDropped: false };
   }
 
   let result = await adminClient
@@ -664,13 +674,17 @@ export async function updateSupportTicketSafely(
     .select('*')
     .single();
 
-  if (result.error && markAdminTouched && isMissingSchemaError(result.error)) {
+  if (result.error && isMissingSchemaError(result.error)) {
     result = await adminClient
       .from('support_tickets')
-      .update(base)
+      .update(fallbackBody)
       .eq('id', ticketId)
       .select('*')
       .single();
+    return {
+      ...result,
+      statusLockedDropped: !result.error && 'status_locked' in payload,
+    };
   }
-  return result;
+  return { ...result, statusLockedDropped: false };
 }

@@ -568,13 +568,32 @@ export async function listAllAuthUsers(
   return result;
 }
 
-async function getOrCreateGroupRegistryUser(adminClient: SupabaseClient): Promise<User> {
+let cachedRegistryUserId: string | null = null;
+
+async function getRegistryUserCached(adminClient: SupabaseClient): Promise<User | null> {
+  if (cachedRegistryUserId) {
+    try {
+      const { data, error } = await adminClient.auth.admin.getUserById(cachedRegistryUserId);
+      if (!error && data?.user) return data.user;
+    } catch {
+      cachedRegistryUserId = null;
+    }
+  }
   const all = await listAllAuthUsers(adminClient, { includeSystem: true });
   const existing = all.find(
     (u) =>
       String(u.email || '').toLowerCase() === TEMP_GROUP_REGISTRY_EMAIL ||
       (u.app_metadata as Record<string, unknown>)?.is_system_registry === true
   );
+  if (existing) {
+    cachedRegistryUserId = existing.id;
+    return existing;
+  }
+  return null;
+}
+
+async function getOrCreateGroupRegistryUser(adminClient: SupabaseClient): Promise<User> {
+  const existing = await getRegistryUserCached(adminClient);
   if (existing) return existing;
 
   const { data, error } = await adminClient.auth.admin.createUser({
@@ -585,6 +604,7 @@ async function getOrCreateGroupRegistryUser(adminClient: SupabaseClient): Promis
     app_metadata: {
       is_system_registry: true,
       temp_groups: [],
+      locked_ticket_ids: [],
     },
     user_metadata: {
       full_name: 'System Group Registry',
@@ -593,6 +613,7 @@ async function getOrCreateGroupRegistryUser(adminClient: SupabaseClient): Promis
   if (error || !data?.user) {
     throw new Error(`Không thể khởi tạo kho lưu nhóm: ${error?.message || 'Lỗi máy chủ'}`);
   }
+  cachedRegistryUserId = data.user.id;
   return data.user;
 }
 
@@ -640,6 +661,47 @@ export async function saveFallbackTempGroups(
   });
   if (error) {
     throw new Error(`Không thể lưu nhóm tài khoản tạm thời: ${error.message}`);
+  }
+}
+
+export async function loadFallbackLockedTicketIds(
+  adminClient: SupabaseClient
+): Promise<Set<string>> {
+  try {
+    const reg = await getRegistryUserCached(adminClient);
+    const raw = (reg?.app_metadata as Record<string, unknown> | undefined)?.locked_ticket_ids;
+    if (!Array.isArray(raw)) return new Set();
+    return new Set(raw.map((id) => String(id || '').trim()).filter(Boolean));
+  } catch {
+    return new Set();
+  }
+}
+
+export async function setFallbackTicketLocked(
+  adminClient: SupabaseClient,
+  ticketId: string,
+  locked: boolean
+): Promise<void> {
+  const cleanId = ticketId.trim();
+  if (!cleanId) return;
+  const reg = await getOrCreateGroupRegistryUser(adminClient);
+  const prevMeta = (reg.app_metadata || {}) as Record<string, unknown>;
+  const existing = Array.isArray(prevMeta.locked_ticket_ids)
+    ? prevMeta.locked_ticket_ids.map((id) => String(id || '').trim()).filter(Boolean)
+    : [];
+  const nextSet = new Set(existing);
+  if (locked) nextSet.add(cleanId);
+  else nextSet.delete(cleanId);
+
+  const { error } = await adminClient.auth.admin.updateUserById(reg.id, {
+    app_metadata: {
+      ...prevMeta,
+      is_system_registry: true,
+      locked_ticket_ids: Array.from(nextSet),
+    },
+  });
+  if (error) {
+    throw new Error(`Không thể cập nhật khóa tình trạng yêu cầu: ${error.message}`);
   }
 }
 

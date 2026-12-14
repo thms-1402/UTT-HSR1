@@ -124,11 +124,13 @@ create table if not exists public.support_tickets (
   description text not null,
   status text not null default 'open' check (status in ('open', 'in_progress', 'answered', 'closed')),
   admin_touched boolean not null default false,
+  status_locked boolean not null default false,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
 
 alter table public.support_tickets add column if not exists admin_touched boolean not null default false;
+alter table public.support_tickets add column if not exists status_locked boolean not null default false;
 
 create index if not exists idx_support_tickets_user_id on public.support_tickets (user_id, created_at desc);
 create index if not exists idx_support_tickets_status on public.support_tickets (status, created_at desc);

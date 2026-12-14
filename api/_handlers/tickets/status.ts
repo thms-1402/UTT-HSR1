@@ -10,6 +10,10 @@ import {
   type VercelRequestLike,
 } from '../../_lib/authHelpers.js';
 import { resolveAppSession } from '../../_lib/sessionStore.js';
+import {
+  loadFallbackLockedTicketIds,
+  setFallbackTicketLocked,
+} from '../../_lib/tempAccountHelpers.js';
 
 const VALID_STATUSES = new Set(['open', 'in_progress', 'answered', 'closed']);
 
@@ -35,18 +39,32 @@ export default async function handler(
       appendSetCookies(res, [ctx.refreshedCookieHeader]);
     }
 
-    const body = await readJsonBody<{ ticketId?: string; status?: string }>(req);
+    const body = await readJsonBody<{
+      ticketId?: string;
+      status?: string;
+      statusLocked?: boolean;
+    }>(req);
     const ticketId = typeof body.ticketId === 'string' ? body.ticketId.trim() : '';
-    const status = typeof body.status === 'string' ? body.status.trim() : '';
+    const hasStatus = typeof body.status === 'string' && body.status.trim().length > 0;
+    const status = hasStatus ? String(body.status).trim() : '';
+    const hasStatusLocked = typeof body.statusLocked === 'boolean';
 
-    if (!ticketId || !VALID_STATUSES.has(status)) {
+    if (!ticketId || (!hasStatus && !hasStatusLocked)) {
+      sendJson(res, 400, { error: 'Tham số cập nhật trạng thái không hợp lệ.' });
+      return;
+    }
+    if (hasStatus && !VALID_STATUSES.has(status)) {
       sendJson(res, 400, { error: 'Tham số trạng thái không hợp lệ.' });
+      return;
+    }
+    if (hasStatusLocked && ctx.role !== 'admin') {
+      sendJson(res, 403, { error: 'Chỉ quản trị viên mới có quyền khóa hoặc mở khóa tình trạng.' });
       return;
     }
 
     const { data: ticket, error: ticketErr } = await supabaseAdmin
       .from('support_tickets')
-      .select('id, user_id, status')
+      .select('*')
       .eq('id', ticketId)
       .maybeSingle();
 
@@ -67,9 +85,21 @@ export default async function handler(
       return;
     }
 
+    const hasStatusLockedCol = Object.prototype.hasOwnProperty.call(ticket, 'status_locked');
+    const currentlyLocked = hasStatusLockedCol
+      ? Boolean((ticket as { status_locked?: unknown }).status_locked)
+      : (await loadFallbackLockedTicketIds(supabaseAdmin)).has(ticket.id);
+
     if (ctx.role !== 'admin') {
       if (ticket.user_id !== ctx.user.id) {
         sendJson(res, 403, { error: 'Bạn không có quyền cập nhật yêu cầu này.' });
+        return;
+      }
+      if (currentlyLocked) {
+        sendJson(res, 403, {
+          error:
+            'Quản trị viên đã khóa tình trạng yêu cầu này nên bạn không thể thay đổi hoặc mở lại.',
+        });
         return;
       }
       if (status !== 'closed' && status !== 'open') {
@@ -79,12 +109,18 @@ export default async function handler(
     }
 
     const markAdmin = ctx.role === 'admin';
-    const statusChanged = ticket.status !== status;
-    if (statusChanged || markAdmin) {
-      const { error: updateErr } = await updateSupportTicketSafely(
+    const statusChanged = hasStatus && ticket.status !== status;
+    const lockChanged = hasStatusLocked && Boolean(body.statusLocked) !== currentlyLocked;
+
+    if (statusChanged || lockChanged || markAdmin) {
+      const updateFields: Record<string, unknown> = {};
+      if (statusChanged) updateFields.status = status;
+      if (hasStatusLocked) updateFields.status_locked = Boolean(body.statusLocked);
+
+      const { error: updateErr, statusLockedDropped } = await updateSupportTicketSafely(
         supabaseAdmin,
         ticket.id,
-        statusChanged ? { status } : {},
+        updateFields,
         markAdmin,
         true
       );
@@ -93,11 +129,16 @@ export default async function handler(
         sendJson(res, 500, { error: `Không thể cập nhật trạng thái: ${updateErr.message}` });
         return;
       }
+
+      if (hasStatusLocked && (statusLockedDropped || !hasStatusLockedCol)) {
+        await setFallbackTicketLocked(supabaseAdmin, ticket.id, Boolean(body.statusLocked));
+      }
     }
 
     sendJson(res, 200, {
       ok: true,
-      status,
+      ...(hasStatus ? { status } : {}),
+      ...(hasStatusLocked ? { statusLocked: Boolean(body.statusLocked) } : {}),
       ...(markAdmin ? { adminTouched: true } : {}),
     });
   } catch (err) {

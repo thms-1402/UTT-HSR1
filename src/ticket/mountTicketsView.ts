@@ -10,12 +10,14 @@ import {
   ExclamationCircleFilled,
   GoogleCircleFilled,
   IdcardFilled,
+  LockFilled,
   MailFilled,
   MessageFilled,
   MoonFilled,
   PlusCircleFilled,
   RightCircleFilled,
   SunFilled,
+  UnlockFilled,
   WarningFilled,
 } from '@ant-design/icons';
 import logoColourised from '../../logo_utt/colourised.webp';
@@ -74,6 +76,7 @@ export interface SupportTicketItem {
   description: string;
   status: TicketStatus;
   adminTouched?: boolean;
+  statusLocked?: boolean;
   created_at: string;
   updated_at: string;
   replies: TicketReplyItem[];
@@ -239,6 +242,8 @@ export function mountTicketsView(options: MountTicketsViewOptions): () => void {
       idcard: React.createElement(IdcardFilled),
       edit: React.createElement(EditFilled),
       delete: React.createElement(DeleteFilled),
+      lock: React.createElement(LockFilled),
+      unlock: React.createElement(UnlockFilled),
       google: React.createElement(GoogleCircleFilled),
       sun: React.createElement(SunFilled),
       moon: React.createElement(MoonFilled),
@@ -291,6 +296,7 @@ export function mountTicketsView(options: MountTicketsViewOptions): () => void {
   let replyText = '';
   let replying = false;
   let updatingStatus = false;
+  let updatingLock = false;
   let lastSyncVersion = '';
   let syncInFlight = false;
   let scrollRepliesToBottom = false;
@@ -367,7 +373,7 @@ export function mountTicketsView(options: MountTicketsViewOptions): () => void {
         (t) =>
           `${t.id}:${t.status}:${t.subject}:${t.category}:${t.description}:${Boolean(
             t.adminTouched
-          )}:${t.updated_at}[${t.replies
+          )}:${Boolean(t.statusLocked)}:${t.updated_at}[${t.replies
             .map((r) => `${r.id}:${r.updated_at || r.created_at}:${r.message}`)
             .join(',')}]`
       )
@@ -1055,6 +1061,64 @@ export function mountTicketsView(options: MountTicketsViewOptions): () => void {
       errorBanner = err instanceof Error ? err.message : 'Cập nhật trạng thái thất bại.';
     } finally {
       updatingStatus = false;
+      if (!destroyed) render();
+    }
+  };
+
+  const handleToggleStatusLock = async (ticketId: string, nextLocked: boolean) => {
+    const current = tickets.find((t) => t.id === ticketId);
+    if (!current || Boolean(current.statusLocked) === nextLocked || updatingLock) return;
+
+    updatingLock = true;
+    const snapshotTickets = tickets;
+    tickets = tickets.map((t) =>
+      t.id === ticketId
+        ? {
+            ...t,
+            statusLocked: nextLocked,
+            updated_at: new Date().toISOString(),
+          }
+        : t
+    );
+    errorBanner = null;
+    render();
+
+    try {
+      const res = await fetch('/api/tickets/status', {
+        method: 'POST',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ticketId, statusLocked: nextLocked }),
+      });
+      if (res.status === 401) {
+        onUnauthorized?.();
+        return;
+      }
+      const data = (await res.json()) as {
+        error?: string;
+        statusLocked?: boolean;
+        adminTouched?: boolean;
+      };
+      if (!res.ok) {
+        throw new Error(data.error || 'Không thể cập nhật khóa tình trạng.');
+      }
+      tickets = tickets.map((t) =>
+        t.id === ticketId
+          ? {
+              ...t,
+              statusLocked:
+                typeof data.statusLocked === 'boolean' ? data.statusLocked : nextLocked,
+              adminTouched: Boolean(data.adminTouched || t.adminTouched),
+            }
+          : t
+      );
+    } catch (err) {
+      tickets = snapshotTickets;
+      errorBanner =
+        err instanceof Error ? err.message : 'Cập nhật khóa tình trạng thất bại.';
+    } finally {
+      updatingLock = false;
       if (!destroyed) render();
     }
   };
@@ -2062,9 +2126,17 @@ export function mountTicketsView(options: MountTicketsViewOptions): () => void {
 
         const topRow = el('div', 'hsr-vtkt-item-top');
         topRow.appendChild(el('span', 'hsr-vtkt-code', item.ticket_code));
-        topRow.appendChild(
+        const itemBadgeWrap = el('div', 'hsr-vtkt-detail-badges');
+        if (item.statusLocked) {
+          const lockIconSlot = el('span', 'hsr-vtkt-badge');
+          lockIconSlot.title = 'Đã khóa tình trạng';
+          mountFilledIcon(lockIconSlot, 'lock');
+          itemBadgeWrap.appendChild(lockIconSlot);
+        }
+        itemBadgeWrap.appendChild(
           el('span', `hsr-vtkt-badge is-status-${item.status}`, STATUS_LABEL[item.status])
         );
+        topRow.appendChild(itemBadgeWrap);
         card.appendChild(topRow);
 
         card.appendChild(el('div', 'hsr-vtkt-subject', item.subject));
@@ -2131,6 +2203,16 @@ export function mountTicketsView(options: MountTicketsViewOptions): () => void {
           STATUS_LABEL[selectedTicket.status]
         )
       );
+      if (selectedTicket.statusLocked) {
+        const lockBadge = el('span', 'hsr-vtkt-badge');
+        lockBadge.style.marginLeft = '6px';
+        lockBadge.style.gap = '4px';
+        const lockIc = el('span');
+        mountFilledIcon(lockIc, 'lock');
+        lockBadge.appendChild(lockIc);
+        lockBadge.appendChild(el('span', undefined, 'Đã khóa tình trạng'));
+        badgeRow.appendChild(lockBadge);
+      }
       detailLeft.appendChild(badgeRow);
       detailLeft.appendChild(el('h2', 'hsr-vtkt-detail-title', selectedTicket.subject));
 
@@ -2189,6 +2271,44 @@ export function mountTicketsView(options: MountTicketsViewOptions): () => void {
           void handleStatusChange(selectedTicket.id, statusSel.value as TicketStatus);
         });
         detailActions.appendChild(statusSel);
+
+        const isLocked = Boolean(selectedTicket.statusLocked);
+        const lockBtn = el(
+          'button',
+          `hsr-vtkt-btn is-sm${isLocked ? ' is-active' : ''}`
+        );
+        lockBtn.type = 'button';
+        lockBtn.disabled = updatingLock;
+        lockBtn.title = isLocked
+          ? 'Mở khóa để người dùng có thể thay đổi hoặc mở lại tình trạng yêu cầu'
+          : 'Khóa tình trạng để người dùng không thể tự đóng hoặc mở lại yêu cầu';
+        const lockSlot = el('span');
+        mountFilledIcon(lockSlot, isLocked ? 'unlock' : 'lock');
+        lockBtn.appendChild(lockSlot);
+        lockBtn.appendChild(
+          el(
+            'span',
+            undefined,
+            updatingLock
+              ? 'Đang cập nhật...'
+              : isLocked
+                ? 'Mở khóa tình trạng'
+                : 'Khóa tình trạng'
+          )
+        );
+        lockBtn.addEventListener('click', () => {
+          void handleToggleStatusLock(selectedTicket.id, !isLocked);
+        });
+        detailActions.appendChild(lockBtn);
+      } else if (selectedTicket.statusLocked) {
+        const lockedBtn = el('button', 'hsr-vtkt-btn is-sm');
+        lockedBtn.type = 'button';
+        lockedBtn.disabled = true;
+        const lockSlot = el('span');
+        mountFilledIcon(lockSlot, 'lock');
+        lockedBtn.appendChild(lockSlot);
+        lockedBtn.appendChild(el('span', undefined, 'Đã khóa tình trạng'));
+        detailActions.appendChild(lockedBtn);
       } else if (selectedTicket.status !== 'closed') {
         const closeTicketBtn = el(
           'button',
@@ -2410,7 +2530,9 @@ export function mountTicketsView(options: MountTicketsViewOptions): () => void {
         const closedHint = el(
           'p',
           'hsr-vtkt-code',
-          'Yêu cầu đã được đóng. Nhấn "Mở lại yêu cầu" ở góc trên để tiếp tục trao đổi.'
+          selectedTicket.statusLocked
+            ? 'Yêu cầu đã được đóng và khóa tình trạng bởi quản trị viên.'
+            : 'Yêu cầu đã được đóng. Nhấn "Mở lại yêu cầu" ở góc trên để tiếp tục trao đổi.'
         );
         closedHint.style.margin = '10px 0 0';
         rightBody.appendChild(closedHint);

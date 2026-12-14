@@ -23,6 +23,7 @@ export interface LoadingScreenProps {
   chartReady: boolean;
   isReady: boolean;
   percent: number;
+  statusTextOverride?: string;
 }
 
 export const LoadingScreen: React.FC<LoadingScreenProps> = ({
@@ -32,16 +33,19 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
   chartReady,
   isReady,
   percent,
+  statusTextOverride,
 }) => {
   const { token } = theme.useToken();
 
-  const statusText = isReady
-    ? t.loading.statusReady
-    : !assetsReady
-      ? t.loading.statusLoadingAssets
-      : !chartReady
-        ? t.loading.statusLoadingChart
-        : t.loading.statusPreparing;
+  const statusText = statusTextOverride
+    ? statusTextOverride
+    : isReady
+      ? t.loading.statusReady
+      : !assetsReady
+        ? t.loading.statusLoadingAssets
+        : !chartReady
+          ? t.loading.statusLoadingChart
+          : t.loading.statusPreparing;
 
   const backdropGradient = isDark
     ? 'radial-gradient(circle at 50% 24%, rgba(246, 147, 34, 0.16) 0%, rgba(15, 17, 21, 0.6) 68%)'

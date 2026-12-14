@@ -12,6 +12,10 @@ import {
   type VercelRequestLike,
 } from '../../_lib/authHelpers.js';
 import { resolveAppSession } from '../../_lib/sessionStore.js';
+import {
+  loadFallbackLockedTicketIds,
+  setFallbackTicketLocked,
+} from '../../_lib/tempAccountHelpers.js';
 
 const VALID_CATEGORIES = new Set(['technical', 'account', 'simulation', 'other']);
 
@@ -97,6 +101,14 @@ export default async function handler(
         }
       }
 
+      const hasStatusLockedCol = ticketRows.some((t) =>
+        Object.prototype.hasOwnProperty.call(t, 'status_locked')
+      );
+      const fallbackLockedSet =
+        ticketRows.length > 0 && !hasStatusLockedCol
+          ? await loadFallbackLockedTicketIds(supabaseAdmin)
+          : new Set<string>();
+
       const versionHasher = crypto.createHash('sha1');
       versionHasher.update(ctx.role);
       for (const t of ticketRows) {
@@ -106,8 +118,11 @@ export default async function handler(
           created_at?: unknown;
           message?: unknown;
         }>;
+        const tLocked = hasStatusLockedCol
+          ? Boolean((t as { status_locked?: unknown }).status_locked)
+          : fallbackLockedSet.has(String(t.id));
         versionHasher.update(
-          `|${t.id}:${t.status}:${t.updated_at}:${t.subject}:${t.category}:${t.description}:${Boolean(
+          `|${t.id}:${t.status}:${tLocked}:${t.updated_at}:${t.subject}:${t.category}:${t.description}:${Boolean(
             (t as { admin_touched?: unknown }).admin_touched
           )}`
         );
@@ -229,9 +244,14 @@ export default async function handler(
           t.status === 'answered' ||
           repliesList.some((r) => r.author_role === 'admin');
 
+        const statusLocked = hasStatusLockedCol
+          ? Boolean((t as { status_locked?: unknown }).status_locked)
+          : fallbackLockedSet.has(String(t.id));
+
         return {
           ...t,
           adminTouched,
+          statusLocked,
           replies: repliesList,
           creator: {
             id: uid,
@@ -329,6 +349,7 @@ export default async function handler(
         ticket: {
           ...inserted,
           adminTouched: false,
+          statusLocked: false,
           replies: [],
           creator: {
             id: ctx.user.id,
@@ -506,6 +527,10 @@ export default async function handler(
       if (delErr) {
         sendJson(res, 500, { error: `Không thể xóa yêu cầu: ${delErr.message}` });
         return;
+      }
+
+      if (!Object.prototype.hasOwnProperty.call(ticket, 'status_locked')) {
+        await setFallbackTicketLocked(supabaseAdmin, ticket.id, false).catch(() => undefined);
       }
 
       sendJson(res, 200, { ok: true, deletedId: ticket.id });

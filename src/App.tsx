@@ -1,5 +1,5 @@
 import React, { Component, Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { App as AntdApp, Button, Col, ConfigProvider, Flex, Layout, Result, Row, Spin, theme } from 'antd';
+import { App as AntdApp, Button, Col, ConfigProvider, Flex, Layout, Result, Row, theme } from 'antd';
 import viVN from 'antd/locale/vi_VN';
 import logoColourised from '../logo_utt/colourised.webp';
 import logoWhite from '../logo_utt/White.webp';
@@ -1341,23 +1341,21 @@ export function App() {
 
   if (authStatus !== 'signed_in') {
     return (
-      <div
-        style={{
-          minHeight: '100vh',
-          display: 'flex',
-          flexDirection: 'column',
-          alignItems: 'center',
-          justifyContent: 'center',
-          gap: 12,
-          background: '#ffffff',
-          fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif",
-          color: '#555555',
-          fontSize: 14,
-        }}
-      >
-        <Spin size="medium" />
-        <span>Đang kiểm tra trạng thái đăng nhập...</span>
-      </div>
+      <ConfigProvider theme={themeConfig} locale={viVN}>
+        <LoadingScreen
+          t={VI_TEXT}
+          isDark={isDark}
+          assetsReady={false}
+          chartReady={false}
+          isReady={false}
+          percent={authStatus === 'checking' ? 10 : 14}
+          statusTextOverride={
+            authStatus === 'checking'
+              ? 'Đang kiểm tra trạng thái đăng nhập...'
+              : 'Đang chuyển hướng đến trang đăng nhập...'
+          }
+        />
+      </ConfigProvider>
     );
   }
 
