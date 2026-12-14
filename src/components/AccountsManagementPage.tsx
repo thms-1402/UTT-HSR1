@@ -3343,6 +3343,7 @@ export const AccountsManagementPage: React.FC<AccountsManagementPageProps> = ({
                   alignItems: 'center',
                   gap: 6,
                   color: token.colorText,
+                  fontFamily: token.fontFamily,
                   flexShrink: 0,
                 }}
               >
@@ -3358,8 +3359,9 @@ export const AccountsManagementPage: React.FC<AccountsManagementPageProps> = ({
                 >
                   {!currentUser.avatarUrl ? avatarInitial : null}
                 </Avatar>
-                <span
+                <Typography.Text
                   style={{
+                    fontFamily: token.fontFamily,
                     fontSize: 13,
                     fontWeight: 500,
                     color: token.colorText,
@@ -3370,7 +3372,7 @@ export const AccountsManagementPage: React.FC<AccountsManagementPageProps> = ({
                   }}
                 >
                   {displayName}
-                </span>
+                </Typography.Text>
               </button>
             </Dropdown>
           )}
@@ -3428,6 +3430,7 @@ export const AccountsManagementPage: React.FC<AccountsManagementPageProps> = ({
                     alignItems: 'center',
                     gap: 8,
                     color: token.colorText,
+                    fontFamily: token.fontFamily,
                   }}
                 >
                   <Avatar
@@ -3442,8 +3445,9 @@ export const AccountsManagementPage: React.FC<AccountsManagementPageProps> = ({
                   >
                     {!currentUser.avatarUrl ? avatarInitial : null}
                   </Avatar>
-                  <span
+                  <Typography.Text
                     style={{
+                      fontFamily: token.fontFamily,
                       fontSize: 13.5,
                       fontWeight: 500,
                       color: token.colorText,
@@ -3454,7 +3458,7 @@ export const AccountsManagementPage: React.FC<AccountsManagementPageProps> = ({
                     }}
                   >
                     {displayName}
-                  </span>
+                  </Typography.Text>
                 </button>
               </Dropdown>
             )}

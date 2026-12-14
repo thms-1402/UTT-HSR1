@@ -209,6 +209,7 @@ export const TopControlBar: React.FC<TopControlBarProps> = React.memo(({
                   alignItems: 'center',
                   gap: 8,
                   color: token.colorText,
+                  fontFamily: token.fontFamily,
                 }}
               >
                 <Avatar
@@ -223,8 +224,9 @@ export const TopControlBar: React.FC<TopControlBarProps> = React.memo(({
                 >
                   {!currentUser.avatarUrl ? avatarInitial : null}
                 </Avatar>
-                <span
+                <Typography.Text
                   style={{
+                    fontFamily: token.fontFamily,
                     fontSize: 13.5,
                     fontWeight: 500,
                     color: token.colorText,
@@ -235,7 +237,7 @@ export const TopControlBar: React.FC<TopControlBarProps> = React.memo(({
                   }}
                 >
                   {displayName}
-                </span>
+                </Typography.Text>
               </button>
             </Dropdown>
           )}
