@@ -937,7 +937,7 @@ export const TrackSchematicPanel: React.FC<TrackSchematicPanelProps> = ({
                 fontFamily={FONT}
                 fontWeight={600}
               >
-                {`#${idx + 1} (2 ray) · ${obs.positionM.toFixed(0)} m`}
+                {`#${idx + 1} (2 ray) - ${obs.positionM.toFixed(0)} m`}
               </text>
             </g>
           </>
@@ -1907,7 +1907,7 @@ export const TrackSchematicPanel: React.FC<TrackSchematicPanelProps> = ({
                   Mặt bằng tuyến vòng lặp 3000 m
                 </Typography.Text>
                 <Typography.Text type="secondary" style={{ fontSize: 11.5 }}>
-                  20 đoạn Đ1–Đ20 · Ray 01 / Ray 02
+                  20 đoạn Đ1–Đ20 - Ray 01 / Ray 02
                 </Typography.Text>
               </Flex>
               <div style={{ flex: 1, display: 'flex', alignItems: 'center' }}>
@@ -1967,8 +1967,8 @@ export const TrackSchematicPanel: React.FC<TrackSchematicPanelProps> = ({
                 Thông số tuyến:{' '}
                 <Typography.Text strong className="hsr-tabular">
                   {evaluation.en13803.radiusM !== null
-                    ? `R ${Math.round(evaluation.en13803.radiusM)} m · D ${Math.round(evaluation.en13803.appliedCantMm)} mm · I ${evaluation.en13803.cantDeficiencyMm.toFixed(0)}/${evaluation.en13803.cantDeficiencyLimitMm} mm`
-                    : 'Đoạn thẳng · V ≤ 350 km/h'}
+                    ? `R ${Math.round(evaluation.en13803.radiusM)} m - D ${Math.round(evaluation.en13803.appliedCantMm)} mm - I ${evaluation.en13803.cantDeficiencyMm.toFixed(0)}/${evaluation.en13803.cantDeficiencyLimitMm} mm`
+                    : 'Đoạn thẳng - V ≤ 350 km/h'}
                 </Typography.Text>
               </Typography.Text>
             </>
@@ -2060,7 +2060,7 @@ export const TrackSchematicPanel: React.FC<TrackSchematicPanelProps> = ({
                         : {}),
                     }}
                   >
-                    {`#${idx + 1}. ${trackLabel}. ${obs.positionM.toFixed(1)} m · ${t.obstacleTypes[obs.type]}`}
+                    {`#${idx + 1}. ${trackLabel}. ${obs.positionM.toFixed(1)} m - ${t.obstacleTypes[obs.type]}`}
                   </Tag>
                 );
               })}

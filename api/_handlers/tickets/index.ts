@@ -33,6 +33,9 @@ export default async function handler(
     }
 
     if (req.method === 'GET') {
+      const isSync = req.query?.sync === '1';
+      const clientVersion = typeof req.query?.v === 'string' ? req.query.v.trim() : '';
+
       let query = supabaseAdmin
         .from('support_tickets')
         .select('*')
@@ -94,6 +97,33 @@ export default async function handler(
         }
       }
 
+      const versionHasher = crypto.createHash('sha1');
+      versionHasher.update(ctx.role);
+      for (const t of ticketRows) {
+        const tReplies = (repliesByTicket.get(String(t.id)) || []) as Array<{
+          id?: unknown;
+          updated_at?: unknown;
+          created_at?: unknown;
+          message?: unknown;
+        }>;
+        versionHasher.update(
+          `|${t.id}:${t.status}:${t.updated_at}:${t.subject}:${t.category}:${t.description}:${Boolean(
+            (t as { admin_touched?: unknown }).admin_touched
+          )}`
+        );
+        for (const r of tReplies) {
+          versionHasher.update(
+            `,${r.id}:${r.updated_at || r.created_at}:${String(r.message || '').length}`
+          );
+        }
+      }
+      const versionHash = versionHasher.digest('hex').slice(0, 20);
+
+      if (isSync && clientVersion && clientVersion === versionHash) {
+        sendJson(res, 200, { unchanged: true, v: versionHash });
+        return;
+      }
+
       const userIds = Array.from(
         new Set(ticketRows.map((t) => String(t.user_id || '')).filter(Boolean))
       );
@@ -128,16 +158,18 @@ export default async function handler(
             .from('users')
             .select('id, username, role, auth_provider, full_name, avatar_url, phone, email, created_at, updated_at')
             .in('id', userIds),
-          Promise.all(
-            userIds.map(async (uid) => {
-              try {
-                const { data } = await supabaseAdmin.auth.admin.getUserById(uid);
-                return data?.user || null;
-              } catch {
-                return null;
-              }
-            })
-          ),
+          isSync
+            ? Promise.resolve([])
+            : Promise.all(
+                userIds.map(async (uid) => {
+                  try {
+                    const { data } = await supabaseAdmin.auth.admin.getUserById(uid);
+                    return data?.user || null;
+                  } catch {
+                    return null;
+                  }
+                })
+              ),
         ]);
 
         for (const u of (userRows || []) as CreatorRow[]) {
@@ -219,6 +251,8 @@ export default async function handler(
       });
 
       sendJson(res, 200, {
+        unchanged: false,
+        v: versionHash,
         role: ctx.role,
         username: ctx.username,
         fullName: ctx.fullName,

@@ -94,7 +94,7 @@ const C3_ARC = C3_THETA * C3_R - C3_LC;
 const HORIZONTAL_SEGMENTS: SegmentDef[] = [
   {
     name: 'Đoạn thẳng Ga & Ghi chuyển ray',
-    zoneLabel: 'Đồng bằng · Thẳng',
+    zoneLabel: 'Đồng bằng - Thẳng',
     length: BOT_STRAIGHT_LEN,
     radiusM: null,
     cantMm: 0,
@@ -108,7 +108,7 @@ const HORIZONTAL_SEGMENTS: SegmentDef[] = [
   },
   {
     name: 'Chuyển tiếp Clothoid vào đoạn cong R = 200 m',
-    zoneLabel: 'Lên dốc · R200',
+    zoneLabel: 'Lên dốc - R200',
     length: C1_LC,
     radiusM: C1_R,
     cantMm: EN13803_NORMAL_MAX_CANT_MM,
@@ -122,7 +122,7 @@ const HORIZONTAL_SEGMENTS: SegmentDef[] = [
   },
   {
     name: 'Đường cong R = 200 m',
-    zoneLabel: 'Lên dốc · R200',
+    zoneLabel: 'Lên dốc - R200',
     length: C1_ARC,
     radiusM: C1_R,
     cantMm: EN13803_NORMAL_MAX_CANT_MM,
@@ -136,7 +136,7 @@ const HORIZONTAL_SEGMENTS: SegmentDef[] = [
   },
   {
     name: 'Chuyển tiếp Clothoid ra đoạn cong R = 200 m',
-    zoneLabel: 'Lên dốc · R200',
+    zoneLabel: 'Lên dốc - R200',
     length: C1_LC,
     radiusM: C1_R,
     cantMm: EN13803_NORMAL_MAX_CANT_MM,
@@ -150,7 +150,7 @@ const HORIZONTAL_SEGMENTS: SegmentDef[] = [
   },
   {
     name: 'Đoạn thẳng lên dốc +30‰',
-    zoneLabel: 'Lên dốc · Thẳng',
+    zoneLabel: 'Lên dốc - Thẳng',
     length: MID1_STRAIGHT_LEN,
     radiusM: null,
     cantMm: 0,
@@ -206,7 +206,7 @@ const HORIZONTAL_SEGMENTS: SegmentDef[] = [
   },
   {
     name: 'Đoạn thẳng xuống dốc -30‰',
-    zoneLabel: 'Xuống dốc · Thẳng',
+    zoneLabel: 'Xuống dốc - Thẳng',
     length: MID2_STRAIGHT_LEN,
     radiusM: null,
     cantMm: 0,
@@ -220,7 +220,7 @@ const HORIZONTAL_SEGMENTS: SegmentDef[] = [
   },
   {
     name: 'Chuyển tiếp Clothoid vào đoạn cong R = 235 m',
-    zoneLabel: 'Xuống dốc · R235',
+    zoneLabel: 'Xuống dốc - R235',
     length: C3_LC,
     radiusM: C3_R,
     cantMm: EN13803_NORMAL_MAX_CANT_MM,
@@ -234,7 +234,7 @@ const HORIZONTAL_SEGMENTS: SegmentDef[] = [
   },
   {
     name: 'Đường cong R = 235 m',
-    zoneLabel: 'Xuống dốc · R235',
+    zoneLabel: 'Xuống dốc - R235',
     length: C3_ARC,
     radiusM: C3_R,
     cantMm: EN13803_NORMAL_MAX_CANT_MM,
@@ -248,7 +248,7 @@ const HORIZONTAL_SEGMENTS: SegmentDef[] = [
   },
   {
     name: 'Chuyển tiếp Clothoid ra Ga',
-    zoneLabel: 'Xuống dốc · R235',
+    zoneLabel: 'Xuống dốc - R235',
     length: C3_LC,
     radiusM: C3_R,
     cantMm: EN13803_NORMAL_MAX_CANT_MM,

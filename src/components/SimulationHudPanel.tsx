@@ -434,8 +434,8 @@ export const SimulationHudPanel: React.FC<SimulationHudPanelProps> = ({
                 </div>
                 <Typography.Text type="secondary" style={{ fontSize: 11.5 }}>
                   {evaluation.en13803.radiusM !== null
-                    ? `R=${Math.round(evaluation.en13803.radiusM)} m · a_q=${evaluation.en13803.lateralAccelMs2.toFixed(2)} m/s²`
-                    : `${evaluation.en13803.zoneLabel} · I=${evaluation.en13803.cantDeficiencyMm.toFixed(0)} mm`}
+                    ? `R=${Math.round(evaluation.en13803.radiusM)} m - a_q=${evaluation.en13803.lateralAccelMs2.toFixed(2)} m/s²`
+                    : `${evaluation.en13803.zoneLabel} - I=${evaluation.en13803.cantDeficiencyMm.toFixed(0)} mm`}
                 </Typography.Text>
               </Card>
             </Col>
@@ -446,7 +446,7 @@ export const SimulationHudPanel: React.FC<SimulationHudPanelProps> = ({
                   {t.metrics.gradeAndDecel}
                 </Typography.Text>
                 <div className="hsr-tabular" style={{ fontSize: 16, fontWeight: 600 }}>
-                  {`${evaluation.en13803.gradePermille >= 0 ? '+' : ''}${evaluation.en13803.gradePermille.toFixed(1)}‰ · ${sim.decelerationMs2 > 0.05 ? `-${sim.decelerationMs2.toFixed(2)} m/s²` : '0.00 m/s²'}`}
+                  {`${evaluation.en13803.gradePermille >= 0 ? '+' : ''}${evaluation.en13803.gradePermille.toFixed(1)}‰ - ${sim.decelerationMs2 > 0.05 ? `-${sim.decelerationMs2.toFixed(2)} m/s²` : '0.00 m/s²'}`}
                 </div>
                 <Typography.Text type="secondary" style={{ fontSize: 11.5 }}>
                   {`Hãm có ích: ${evaluation.braking.effectiveServiceDecelMs2.toFixed(2)} / ${evaluation.braking.effectiveEmergencyDecelMs2.toFixed(2)} m/s²`}

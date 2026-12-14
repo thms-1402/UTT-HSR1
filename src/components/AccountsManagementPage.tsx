@@ -1616,12 +1616,12 @@ export const AccountsManagementPage: React.FC<AccountsManagementPageProps> = ({
       setBulkResult({
         title: `Đã tạo ${data.createdCount} tài khoản tạm thời`,
         subtitle: `${
-          data.groupName ? `Nhóm: ${data.groupName} · ` : ''
+          data.groupName ? `Nhóm: ${data.groupName} - ` : ''
         }${
           data.activationAt
             ? `Kích hoạt từ ${formatDateTime(data.activationAt)}`
             : 'Kích hoạt bất kỳ lúc nào trước hạn'
-        } · Hết hạn: ${formatDateTime(data.expiresAt)}`,
+        } - Hết hạn: ${formatDateTime(data.expiresAt)}`,
         items: data.credentialsList.map((c) => ({
           username: c.username,
           displayName: c.displayName,
@@ -2829,8 +2829,8 @@ export const AccountsManagementPage: React.FC<AccountsManagementPageProps> = ({
               </Space>
               <div style={{ fontSize: 12, color: token.colorTextSecondary }}>
                 {acc.username}
-                {acc.phone && acc.phone !== acc.username ? ` · ${acc.phone}` : ''}
-                {acc.email && acc.email !== acc.username ? ` · ${acc.email}` : ''}
+                {acc.phone && acc.phone !== acc.username ? ` - ${acc.phone}` : ''}
+                {acc.email && acc.email !== acc.username ? ` - ${acc.email}` : ''}
               </div>
             </div>
           </Space>
@@ -3845,7 +3845,7 @@ export const AccountsManagementPage: React.FC<AccountsManagementPageProps> = ({
                                     </Space>
 
                                     <div style={{ fontSize: 12, color: token.colorTextSecondary }}>
-                                      ĐN gần nhất: {formatDateTime(acc.lastSignInAt)} · Tạo:{' '}
+                                      ĐN gần nhất: {formatDateTime(acc.lastSignInAt)} - Tạo:{' '}
                                       {formatDateTime(acc.createdAt)}
                                     </div>
 

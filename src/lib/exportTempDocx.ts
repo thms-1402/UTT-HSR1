@@ -107,7 +107,7 @@ export async function exportTempAccountsToDocx(
       spacing: { after: 240 },
       children: [
         new TextRun({
-          text: `Thời gian xuất: ${options.exportedAtText} (GMT+7) · Tổng cộng: ${items.length} tài khoản`,
+          text: `Thời gian xuất: ${options.exportedAtText} (GMT+7) - Tổng cộng: ${items.length} tài khoản`,
           italics: true,
           size: 19,
           color: '595959',
@@ -125,7 +125,7 @@ export async function exportTempAccountsToDocx(
     const expiresLabel = formatDateTimeGmt7(item.expiresAt);
     const statusLabel = (item.status && STATUS_TEXT[item.status]) || 'Đang hiệu lực';
     const sessionLabel = item.advancedSecurity
-      ? `Bảo mật nâng cao (${item.maxSessions} phiên · ${item.sessionTtlMinutes} phút/phiên)`
+      ? `Bảo mật nâng cao (${item.maxSessions} phiên - ${item.sessionTtlMinutes} phút/phiên)`
       : 'Tự do đến lúc hết hạn';
 
     const leftLines: Paragraph[] = [

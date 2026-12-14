@@ -1331,8 +1331,8 @@ const Topology3DScene: React.FC<Topology3DSceneProps> = ({
           }}
         >
           {focusMode === 'train'
-            ? 'Đang khóa theo tàu · Cuộn chuột để phóng to / thu nhỏ'
-            : 'Kéo để đổi hướng nhìn · Cuộn chuột để thu phóng · WASD để di chuyển · E/Q lên/xuống · Shift để đi nhanh'}
+            ? 'Đang khóa theo tàu - Cuộn chuột để phóng to / thu nhỏ'
+            : 'Kéo để đổi hướng nhìn - Cuộn chuột để thu phóng - WASD để di chuyển - E/Q lên/xuống - Shift để đi nhanh'}
         </div>}
       </div>
     </div>

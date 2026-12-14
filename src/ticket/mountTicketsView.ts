@@ -291,6 +291,9 @@ export function mountTicketsView(options: MountTicketsViewOptions): () => void {
   let replyText = '';
   let replying = false;
   let updatingStatus = false;
+  let lastSyncVersion = '';
+  let syncInFlight = false;
+  let scrollRepliesToBottom = false;
 
   let activeProfilePopup: {
     profile: TicketCreatorProfile;
@@ -358,6 +361,48 @@ export function mountTicketsView(options: MountTicketsViewOptions): () => void {
     return btn;
   };
 
+  const computeTicketsFingerprint = (list: SupportTicketItem[]): string =>
+    list
+      .map(
+        (t) =>
+          `${t.id}:${t.status}:${t.subject}:${t.category}:${t.description}:${Boolean(
+            t.adminTouched
+          )}:${t.updated_at}[${t.replies
+            .map((r) => `${r.id}:${r.updated_at || r.created_at}:${r.message}`)
+            .join(',')}]`
+      )
+      .join('|');
+
+  const mergeSyncedTickets = (
+    incoming: SupportTicketItem[],
+    previous: SupportTicketItem[]
+  ): SupportTicketItem[] => {
+    const cachedCreators = new Map<string, TicketCreatorProfile>();
+    for (const prev of previous) {
+      if (prev.creator?.id) {
+        cachedCreators.set(prev.creator.id, prev.creator);
+      }
+    }
+    return incoming.map((item) => {
+      const uid = item.creator?.id || item.user_id;
+      const cached = uid ? cachedCreators.get(uid) : undefined;
+      if (!cached || !item.creator) return item;
+      return {
+        ...item,
+        creator: {
+          ...cached,
+          ...item.creator,
+          linkedProviders:
+            item.creator.linkedProviders && item.creator.linkedProviders.length >= (cached.linkedProviders?.length || 0)
+              ? item.creator.linkedProviders
+              : cached.linkedProviders,
+          createdAt: cached.createdAt || item.creator.createdAt,
+          lastActiveAt: item.creator.lastActiveAt || cached.lastActiveAt,
+        },
+      };
+    });
+  };
+
   const loadTickets = async () => {
     loading = true;
     errorBanner = null;
@@ -375,6 +420,7 @@ export function mountTicketsView(options: MountTicketsViewOptions): () => void {
         return;
       }
       const data = (await res.json()) as {
+        v?: string;
         code?: string;
         error?: string;
         role?: UserRole;
@@ -390,6 +436,9 @@ export function mountTicketsView(options: MountTicketsViewOptions): () => void {
         throw new Error(data.error || 'Không thể tải danh sách yêu cầu.');
       }
 
+      if (data.v) {
+        lastSyncVersion = data.v;
+      }
       if (data.role === 'admin' || data.role === 'normal') {
         role = data.role;
       }
@@ -403,6 +452,89 @@ export function mountTicketsView(options: MountTicketsViewOptions): () => void {
     } finally {
       loading = false;
       if (!destroyed) render();
+    }
+  };
+
+  const syncTicketsLive = async () => {
+    if (
+      destroyed ||
+      syncInFlight ||
+      loading ||
+      submittingTicket ||
+      deletingTarget ||
+      savingReplyEdit ||
+      replying ||
+      updatingStatus
+    ) {
+      return;
+    }
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+      return;
+    }
+
+    syncInFlight = true;
+    try {
+      const qs = lastSyncVersion
+        ? `?sync=1&v=${encodeURIComponent(lastSyncVersion)}`
+        : '?sync=1';
+      const res = await fetch(`/api/tickets${qs}`, {
+        method: 'GET',
+        credentials: 'same-origin',
+        cache: 'no-store',
+      });
+      if (res.status === 401) {
+        onUnauthorized?.();
+        return;
+      }
+      if (!res.ok) return;
+
+      const data = (await res.json()) as {
+        unchanged?: boolean;
+        v?: string;
+        role?: UserRole;
+        tickets?: SupportTicketItem[];
+      };
+
+      if (data.v) {
+        lastSyncVersion = data.v;
+      }
+      if (data.unchanged || !Array.isArray(data.tickets)) {
+        return;
+      }
+
+      const roleChanged =
+        (data.role === 'admin' || data.role === 'normal') && data.role !== role;
+      if (data.role === 'admin' || data.role === 'normal') {
+        role = data.role;
+      }
+
+      const merged = mergeSyncedTickets(data.tickets, tickets);
+      const prevFingerprint = computeTicketsFingerprint(tickets);
+      const nextFingerprint = computeTicketsFingerprint(merged);
+      if (!roleChanged && prevFingerprint === nextFingerprint) {
+        return;
+      }
+
+      const prevSelected = tickets.find((t) => t.id === selectedId);
+      const nextSelected = merged.find((t) => t.id === selectedId);
+      if (
+        prevSelected &&
+        nextSelected &&
+        nextSelected.replies.length > prevSelected.replies.length
+      ) {
+        scrollRepliesToBottom = true;
+      }
+
+      tickets = merged;
+      schemaMissing = null;
+      if (!selectedId || !merged.some((t) => t.id === selectedId)) {
+        selectedId = merged[0]?.id ?? null;
+      }
+      if (!destroyed) render();
+    } catch {
+      // Transient background sync failures are silently retried on next tick
+    } finally {
+      syncInFlight = false;
     }
   };
 
@@ -985,7 +1117,7 @@ export function mountTicketsView(options: MountTicketsViewOptions): () => void {
     if (profile.username) identityParts.push(`Tên đăng nhập: ${profile.username}`);
     if (providerStr) identityParts.push(`Liên kết: ${providerStr}`);
     if (identityParts.length > 0) {
-      bio.appendChild(el('div', undefined, identityParts.join(' · ')));
+      bio.appendChild(el('div', undefined, identityParts.join(' - ')));
     }
 
     const contactParts: string[] = [];
@@ -996,7 +1128,7 @@ export function mountTicketsView(options: MountTicketsViewOptions): () => void {
       contactParts.push(`Email: ${profile.email}`);
     }
     if (contactParts.length > 0) {
-      bio.appendChild(el('div', undefined, contactParts.join(' · ')));
+      bio.appendChild(el('div', undefined, contactParts.join(' - ')));
     }
 
     if (bio.childElementCount > 0) {
@@ -1682,6 +1814,25 @@ export function mountTicketsView(options: MountTicketsViewOptions): () => void {
 
   const render = () => {
     if (destroyed) return;
+
+    // Preserve active input focus/selection and panel scroll positions across live updates
+    const prevPanelScrolls = Array.from(
+      container.querySelectorAll<HTMLElement>('.hsr-vtkt-panel-body')
+    ).map((panel) => panel.scrollTop);
+    const activeEl = document.activeElement as
+      | (HTMLElement & { selectionStart?: number | null; selectionEnd?: number | null })
+      | null;
+    const focusedState =
+      activeEl && activeEl.id && container.contains(activeEl)
+        ? {
+            id: activeEl.id,
+            selectionStart:
+              typeof activeEl.selectionStart === 'number' ? activeEl.selectionStart : null,
+            selectionEnd:
+              typeof activeEl.selectionEnd === 'number' ? activeEl.selectionEnd : null,
+          }
+        : null;
+
     unmountWidgets();
     container.innerHTML = '';
 
@@ -1920,7 +2071,7 @@ export function mountTicketsView(options: MountTicketsViewOptions): () => void {
 
         const metaRow = el('div', 'hsr-vtkt-meta');
         metaRow.appendChild(
-          el('span', undefined, `${CATEGORY_LABEL[item.category]} · ${item.replies.length} phản hồi`)
+          el('span', undefined, `${CATEGORY_LABEL[item.category]} - ${item.replies.length} phản hồi`)
         );
         metaRow.appendChild(el('span', undefined, formatDateTime(item.updated_at)));
         card.appendChild(metaRow);
@@ -1970,7 +2121,7 @@ export function mountTicketsView(options: MountTicketsViewOptions): () => void {
         el(
           'span',
           'hsr-vtkt-code',
-          `${selectedTicket.ticket_code} · ${CATEGORY_LABEL[selectedTicket.category]} · `
+          `${selectedTicket.ticket_code} - ${CATEGORY_LABEL[selectedTicket.category]} - `
         )
       );
       badgeRow.appendChild(
@@ -2130,7 +2281,7 @@ export function mountTicketsView(options: MountTicketsViewOptions): () => void {
             el(
               'span',
               'hsr-vtkt-code',
-              `${formatDateTime(rep.created_at)}${wasEdited ? ' · Đã chỉnh sửa' : ''}`
+              `${formatDateTime(rep.created_at)}${wasEdited ? ' - Đã chỉnh sửa' : ''}`
             )
           );
           if (canModifyReply) {
@@ -2162,6 +2313,7 @@ export function mountTicketsView(options: MountTicketsViewOptions): () => void {
           if (editingReplyId === rep.id) {
             const editForm = el('form', 'hsr-vtkt-reply-edit-form');
             const editArea = el('textarea', 'hsr-vtkt-textarea');
+            editArea.id = 'hsr-tkt-reply-edit-input';
             editArea.rows = 3;
             editArea.maxLength = 4000;
             editArea.value = editReplyText;
@@ -2218,6 +2370,7 @@ export function mountTicketsView(options: MountTicketsViewOptions): () => void {
       if (role === 'admin' || selectedTicket.status !== 'closed') {
         const repForm = el('form', 'hsr-vtkt-reply-form');
         const repArea = el('textarea', 'hsr-vtkt-textarea');
+        repArea.id = 'hsr-tkt-reply-input';
         repArea.rows = 3;
         repArea.maxLength = 4000;
         repArea.placeholder = 'Nhập nội dung phản hồi...';
@@ -2253,6 +2406,14 @@ export function mountTicketsView(options: MountTicketsViewOptions): () => void {
         repForm.appendChild(repArea);
         repForm.appendChild(sendRow);
         rightBody.appendChild(repForm);
+      } else {
+        const closedHint = el(
+          'p',
+          'hsr-vtkt-code',
+          'Yêu cầu đã được đóng. Nhấn "Mở lại yêu cầu" ở góc trên để tiếp tục trao đổi.'
+        );
+        closedHint.style.margin = '10px 0 0';
+        rightBody.appendChild(closedHint);
       }
     }
 
@@ -2295,6 +2456,44 @@ export function mountTicketsView(options: MountTicketsViewOptions): () => void {
     renderProfilePopup(rootEl);
 
     container.appendChild(rootEl);
+
+    const nextPanels = Array.from(
+      container.querySelectorAll<HTMLElement>('.hsr-vtkt-panel-body')
+    );
+    nextPanels.forEach((panel, idx) => {
+      if (idx === 1 && scrollRepliesToBottom) {
+        panel.scrollTop = panel.scrollHeight;
+      } else if (typeof prevPanelScrolls[idx] === 'number') {
+        panel.scrollTop = prevPanelScrolls[idx];
+      }
+    });
+    scrollRepliesToBottom = false;
+
+    if (focusedState) {
+      const nextFocused = document.getElementById(focusedState.id) as
+        | (HTMLElement & {
+            setSelectionRange?: (start: number, end: number) => void;
+            value?: string;
+          })
+        | null;
+      if (nextFocused) {
+        nextFocused.focus({ preventScroll: true });
+        if (
+          typeof focusedState.selectionStart === 'number' &&
+          typeof focusedState.selectionEnd === 'number' &&
+          typeof nextFocused.setSelectionRange === 'function'
+        ) {
+          try {
+            nextFocused.setSelectionRange(
+              focusedState.selectionStart,
+              focusedState.selectionEnd
+            );
+          } catch {
+            // Ignore elements without text selection support
+          }
+        }
+      }
+    }
   };
 
   const handleGlobalClick = () => {
@@ -2338,16 +2537,35 @@ export function mountTicketsView(options: MountTicketsViewOptions): () => void {
     }
   };
 
+  const handleVisibilitySync = () => {
+    if (document.visibilityState === 'visible') {
+      void syncTicketsLive();
+    }
+  };
+  const handleWindowFocusSync = () => {
+    void syncTicketsLive();
+  };
+
   window.addEventListener('click', handleGlobalClick);
   window.addEventListener('keydown', handleKeyDown);
+  window.addEventListener('focus', handleWindowFocusSync);
+  window.addEventListener('online', handleWindowFocusSync);
+  document.addEventListener('visibilitychange', handleVisibilitySync);
 
   render();
   void loadTickets();
+  const syncTimerId = window.setInterval(() => {
+    void syncTicketsLive();
+  }, 1500);
 
   return () => {
     destroyed = true;
+    window.clearInterval(syncTimerId);
     window.removeEventListener('click', handleGlobalClick);
     window.removeEventListener('keydown', handleKeyDown);
+    window.removeEventListener('focus', handleWindowFocusSync);
+    window.removeEventListener('online', handleWindowFocusSync);
+    document.removeEventListener('visibilitychange', handleVisibilitySync);
     unmountWidgets();
     container.innerHTML = '';
   };

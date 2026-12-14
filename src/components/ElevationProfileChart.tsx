@@ -220,7 +220,7 @@ function syncLiveElevationOverlay(
   badgeText.setAttribute('font-size', '10');
   badgeText.setAttribute('font-family', FONT);
   badgeText.setAttribute('font-weight', '600');
-  badgeText.textContent = `${Math.round(state.speedKmh)} km/h · ${Math.round(state.x)} m`;
+  badgeText.textContent = `${Math.round(state.speedKmh)} km/h - ${Math.round(state.x)} m`;
 }
 
 export const ElevationProfileChart: React.FC<ElevationProfileChartProps> = ({
@@ -333,7 +333,7 @@ export const ElevationProfileChart: React.FC<ElevationProfileChartProps> = ({
         y: 16.5,
         marker: { size: 0 },
         label: {
-          text: '+30‰ · Rv 6000 m',
+          text: '+30‰ - Rv 6000 m',
           borderColor: 'transparent',
           offsetY: 0,
           style: {
@@ -350,7 +350,7 @@ export const ElevationProfileChart: React.FC<ElevationProfileChartProps> = ({
         y: 23.7,
         marker: { size: 3.5, fillColor: hillHex, strokeColor: bodyFill, strokeWidth: 1.2 },
         label: {
-          text: '+23.7 m · Rv 8000 m',
+          text: '+23.7 m - Rv 8000 m',
           borderColor: 'transparent',
           offsetY: 32,
           style: {
@@ -589,7 +589,7 @@ export const ElevationProfileChart: React.FC<ElevationProfileChartProps> = ({
           Biểu đồ cao độ tàu & Trắc dọc tuyến
         </Typography.Text>
         <Typography.Text type="secondary" className="hsr-tabular" style={{ fontSize: 11.5, fontWeight: 600 }}>
-          {`Cao độ: ${evaluation.en13803.elevationM.toFixed(1)} m · Dốc: ${gradeText}`}
+          {`Cao độ: ${evaluation.en13803.elevationM.toFixed(1)} m - Dốc: ${gradeText}`}
         </Typography.Text>
       </Flex>
       <div ref={wrapRef} style={{ width: '100%', minHeight: 224 }} />

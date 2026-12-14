@@ -196,7 +196,7 @@ export function getTrackSampleForMode(
     verticalRadiusM: null,
     en13803MaxSpeedKmh: MAX_SPEED_KMH,
     segmentName: 'Đoạn đường thẳng (0 – 3000 m)',
-    zoneLabel: 'Đường thẳng · Bằng phẳng',
+    zoneLabel: 'Đường thẳng - Bằng phẳng',
     isCurve: false,
     isTransition: false,
   };
