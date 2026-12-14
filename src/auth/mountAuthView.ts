@@ -16,6 +16,7 @@ import {
   SafetyCertificateFilled,
 } from '@ant-design/icons';
 import logoColourised from '../../logo_utt/colourised.webp';
+import facilitiesImage from '../../images/facilities.jpg';
 import { setInMemoryAccessToken, signOutAll } from '../lib/supabase';
 import './auth.css';
 
@@ -1110,11 +1111,19 @@ export function mountAuthView(options: MountAuthViewOptions): () => void {
     const isCallback = mode === 'callback';
     rootEl.appendChild(renderHeader(isCallback));
 
-    const main = el('main', 'hsr-vauth-main');
+    const main = el('main', `hsr-vauth-main${isCallback ? '' : ' has-visual'}`);
     if (isCallback) {
       document.title = 'Xác thực tài khoản';
       renderCallbackView(main);
     } else {
+      const visualCol = el('div', 'hsr-vauth-visual');
+      const facilityImg = el('img', 'hsr-vauth-visual-img');
+      facilityImg.src = facilitiesImage;
+      facilityImg.alt = 'Cơ sở vật chất Trường Đại học Công nghệ Giao thông Vận tải';
+      visualCol.appendChild(facilityImg);
+      main.appendChild(visualCol);
+
+      const contentCol = el('div', 'hsr-vauth-content');
       const isCreatePassword = activeTab === 'signup' && signupStep === 'create-password';
       const isLinkAccount = activeTab === 'signup' && signupStep === 'link-account';
       const targetLinkProvider: OAuthProvider =
@@ -1133,8 +1142,8 @@ export function mountAuthView(options: MountAuthViewOptions): () => void {
 
       if (isCreatePassword) {
         const isZalo = pendingProfile?.provider === 'zalo';
-        main.appendChild(el('h1', 'hsr-vauth-title', headingText));
-        main.appendChild(
+        contentCol.appendChild(el('h1', 'hsr-vauth-title', headingText));
+        contentCol.appendChild(
           el(
             'p',
             'hsr-vauth-subtitle',
@@ -1144,8 +1153,8 @@ export function mountAuthView(options: MountAuthViewOptions): () => void {
           )
         );
       } else if (isLinkAccount) {
-        main.appendChild(el('h1', 'hsr-vauth-title', headingText));
-        main.appendChild(
+        contentCol.appendChild(el('h1', 'hsr-vauth-title', headingText));
+        contentCol.appendChild(
           el(
             'p',
             'hsr-vauth-subtitle',
@@ -1155,7 +1164,7 @@ export function mountAuthView(options: MountAuthViewOptions): () => void {
           )
         );
       } else {
-        main.appendChild(renderTabsRow());
+        contentCol.appendChild(renderTabsRow());
       }
 
       const panel = el('div', 'hsr-vauth-panel');
@@ -1173,7 +1182,8 @@ export function mountAuthView(options: MountAuthViewOptions): () => void {
         renderSignUpOAuthStep(panel);
       }
 
-      main.appendChild(panel);
+      contentCol.appendChild(panel);
+      main.appendChild(contentCol);
     }
 
     rootEl.appendChild(main);
