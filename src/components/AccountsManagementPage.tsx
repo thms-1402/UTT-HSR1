@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   App as AntdApp,
   Alert,
@@ -6,6 +6,7 @@ import {
   Badge,
   Button,
   Card,
+  Carousel,
   Checkbox,
   Col,
   DatePicker,
@@ -21,6 +22,7 @@ import {
   Layout,
   Modal,
   Popconfirm,
+  QRCode,
   Radio,
   Result,
   Row,
@@ -36,25 +38,31 @@ import {
   theme,
   type MenuProps,
 } from 'antd';
+import type { CarouselRef } from 'antd/es/carousel';
 import type { ColumnsType } from 'antd/es/table';
 import {
   ArrowLeftOutlined,
   CheckCircleOutlined,
   ClockCircleOutlined,
+  CloseOutlined,
   CopyOutlined,
   DeleteOutlined,
   DownloadOutlined,
   EditOutlined,
+  FileWordOutlined,
   FilterOutlined,
   FolderOutlined,
   KeyOutlined,
+  LeftOutlined,
   LinkOutlined,
   LockOutlined,
   LogoutOutlined,
   MailOutlined,
   MoonOutlined,
   PlusOutlined,
+  QrcodeOutlined,
   ReloadOutlined,
+  RightOutlined,
   SafetyCertificateOutlined,
   StopOutlined,
   SunOutlined,
@@ -70,6 +78,7 @@ import timezone from 'dayjs/plugin/timezone';
 import logoColourised from '../../logo_utt/colourised.webp';
 import logoWhite from '../../logo_utt/White.webp';
 import type { AuthenticatedUserProfile, UserRole } from '../lib/supabase';
+import type { TempDocxExportItem } from '../lib/exportTempDocx';
 import { SITE_TIMEZONE, formatDateTimeGmt7 } from '../lib/timezone';
 
 dayjs.extend(utc);
@@ -492,6 +501,21 @@ export const AccountsManagementPage: React.FC<AccountsManagementPageProps> = ({
   const [sessionsLoading, setSessionsLoading] = useState(false);
   const [sessionsList, setSessionsList] = useState<SessionItem[]>([]);
   const [sessionBusyId, setSessionBusyId] = useState<string | null>(null);
+
+  // Multi-select bulk actions state
+  const [selectedAccountIds, setSelectedAccountIds] = useState<string[]>([]);
+  const [selectedTempIds, setSelectedTempIds] = useState<string[]>([]);
+  const [bulkActionBusy, setBulkActionBusy] = useState(false);
+  const [bulkAssignGroupOpen, setBulkAssignGroupOpen] = useState(false);
+  const [bulkAssignGroupValue, setBulkAssignGroupValue] = useState<string>('none');
+  const [exportingDocx, setExportingDocx] = useState(false);
+  const [bulkResultDocxItems, setBulkResultDocxItems] = useState<TempDocxExportItem[] | null>(null);
+
+  // Quick Access Link & QR Modal (supports Carousel when multiple accounts selected)
+  const [quickAccessItems, setQuickAccessItems] = useState<TempAccountRecordDto[]>([]);
+  const [quickAccessSlide, setQuickAccessSlide] = useState(0);
+  const [quickAccessLoading, setQuickAccessLoading] = useState(false);
+  const quickCarouselRef = useRef<CarouselRef | null>(null);
 
   useEffect(() => {
     document.title = 'Quản lý tài khoản';
@@ -1604,6 +1628,19 @@ export const AccountsManagementPage: React.FC<AccountsManagementPageProps> = ({
         })),
         failed: (data.failed || []).map((f) => ({ label: f.username, error: f.error })),
       });
+      if (data.tempAccounts && data.tempAccounts.length > 0) {
+        const pwByUsername = new Map(
+          data.credentialsList.map((c) => [c.username, c.password])
+        );
+        setBulkResultDocxItems(
+          data.tempAccounts.map((t) => ({
+            ...t,
+            password: pwByUsername.get(t.username) || '',
+          }))
+        );
+      } else {
+        setBulkResultDocxItems(null);
+      }
     } catch (err) {
       message.error(err instanceof Error ? err.message : 'Tạo hàng loạt thất bại.');
     } finally {
@@ -1743,6 +1780,7 @@ export const AccountsManagementPage: React.FC<AccountsManagementPageProps> = ({
       }
 
       setBulkRegularOpen(false);
+      setBulkResultDocxItems(null);
       setBulkResult({
         title: `Đã tạo ${data.createdCount} tài khoản`,
         subtitle: `Vai trò mặc định: ${values.role === 'admin' ? 'Quản trị viên' : 'Người dùng thường'}`,
@@ -2001,6 +2039,696 @@ export const AccountsManagementPage: React.FC<AccountsManagementPageProps> = ({
       message.error(err instanceof Error ? err.message : 'Thu hồi phiên thất bại.');
     } finally {
       setSessionBusyId(null);
+    }
+  };
+
+  const runInBatches = async <T,>(
+    items: T[],
+    worker: (item: T) => Promise<void>,
+    concurrency = 5
+  ): Promise<{ succeeded: T[]; failed: Array<{ item: T; error: string }> }> => {
+    const succeeded: T[] = [];
+    const failed: Array<{ item: T; error: string }> = [];
+    for (let i = 0; i < items.length; i += concurrency) {
+      const slice = items.slice(i, i + concurrency);
+      const settled = await Promise.allSettled(slice.map((item) => worker(item)));
+      settled.forEach((res, idx) => {
+        const item = slice[idx];
+        if (res.status === 'fulfilled') {
+          succeeded.push(item);
+        } else {
+          failed.push({
+            item,
+            error: res.reason instanceof Error ? res.reason.message : 'Lỗi xử lý.',
+          });
+        }
+      });
+    }
+    return { succeeded, failed };
+  };
+
+  const handleExportTempDocx = async (
+    records: TempDocxExportItem[],
+    filenamePrefix = 'tai-khoan-tam-thoi'
+  ) => {
+    if (records.length === 0) {
+      message.warning('Không có tài khoản tạm thời nào để xuất DOCX.');
+      return;
+    }
+    setExportingDocx(true);
+    try {
+      const { exportTempAccountsToDocx } = await import('../lib/exportTempDocx');
+      await exportTempAccountsToDocx(records, {
+        origin: window.location.origin,
+        exportedAtText: formatDateTimeGmt7(new Date().toISOString(), { includeSeconds: true }),
+        filename: `${filenamePrefix}-${nowGmt7().format('YYYYMMDD-HHmmss')}.docx`,
+      });
+      message.success(`Đã xuất ${records.length} tài khoản tạm thời ra tệp DOCX.`);
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : 'Không thể xuất tệp DOCX.');
+    } finally {
+      setExportingDocx(false);
+    }
+  };
+
+  const openQuickAccessForTempRecords = async (records: TempAccountRecordDto[]) => {
+    if (records.length === 0) return;
+    setQuickAccessSlide(0);
+    const missingLinks = records.filter((r) => !r.accessTokenLinkPath);
+    if (missingLinks.length === 0) {
+      setQuickAccessItems(records);
+      return;
+    }
+
+    setQuickAccessLoading(true);
+    try {
+      const resolvedById = new Map<string, string>();
+      await runInBatches(missingLinks, async (rec) => {
+        const res = await fetch('/api/accounts/sessions', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ userId: rec.userId, createDbSession: false }),
+        });
+        if (res.status === 401) {
+          onUnauthorized();
+          return;
+        }
+        const data = (await res.json()) as { accessTokenLinkPath?: string; error?: string };
+        if (!res.ok || !data.accessTokenLinkPath) {
+          throw new Error(data.error || 'Không thể lấy liên kết truy cập.');
+        }
+        resolvedById.set(rec.userId, data.accessTokenLinkPath);
+      });
+
+      const merged = records.map((r) => ({
+        ...r,
+        accessTokenLinkPath: r.accessTokenLinkPath || resolvedById.get(r.userId) || '',
+      }));
+      if (resolvedById.size > 0) {
+        setTempAccounts((prev) =>
+          prev.map((t) =>
+            resolvedById.has(t.userId)
+              ? { ...t, accessTokenLinkPath: resolvedById.get(t.userId) }
+              : t
+          )
+        );
+      }
+      setQuickAccessItems(merged);
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : 'Không thể mở QR & liên kết nhanh.');
+    } finally {
+      setQuickAccessLoading(false);
+    }
+  };
+
+  // --- Bulk actions for "Tất cả tài khoản" (/accounts) ---
+  const selectedAccountsList = useMemo(
+    () => accounts.filter((a) => selectedAccountIds.includes(a.id)),
+    [accounts, selectedAccountIds]
+  );
+
+  const handleBulkAccountsSetRole = async (role: UserRole) => {
+    const targets = selectedAccountsList.filter((a) => a.role !== role);
+    if (targets.length === 0) {
+      message.info('Các tài khoản đã chọn đều đã có vai trò này.');
+      return;
+    }
+    const targetIds = new Set(targets.map((t) => t.id));
+    const prevAccounts = accounts;
+    const prevTempAccounts = tempAccounts;
+
+    setAccounts((prev) =>
+      prev.map((a) =>
+        targetIds.has(a.id)
+          ? {
+              ...a,
+              role,
+              tempAccount: a.tempAccount ? { ...a.tempAccount, role } : null,
+            }
+          : a
+      )
+    );
+    setTempAccounts((prev) =>
+      prev.map((t) => (targetIds.has(t.userId) ? { ...t, role } : t))
+    );
+    setBulkActionBusy(true);
+
+    try {
+      const { succeeded, failed } = await runInBatches(targets, async (acc) => {
+        const res = await fetch('/api/accounts', {
+          method: 'PATCH',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ userId: acc.id, role }),
+        });
+        if (res.status === 401) {
+          onUnauthorized();
+          throw new Error('Phiên đăng nhập hết hạn.');
+        }
+        const data = (await res.json()) as { error?: string };
+        if (!res.ok) throw new Error(data.error || 'Cập nhật vai trò thất bại.');
+      });
+
+      if (failed.length > 0) {
+        const failedIds = new Set(failed.map((f) => f.item.id));
+        const prevAccMap = new Map(prevAccounts.map((a) => [a.id, a]));
+        const prevTempMap = new Map(prevTempAccounts.map((t) => [t.userId, t]));
+        setAccounts((prev) =>
+          prev.map((a) => (failedIds.has(a.id) ? prevAccMap.get(a.id) || a : a))
+        );
+        setTempAccounts((prev) =>
+          prev.map((t) => (failedIds.has(t.userId) ? prevTempMap.get(t.userId) || t : t))
+        );
+        message.warning(
+          `Đã cập nhật ${succeeded.length} tài khoản, lỗi ${failed.length}: ${failed[0].error}`
+        );
+      } else {
+        message.success(
+          `Đã đổi vai trò ${succeeded.length} tài khoản thành ${
+            role === 'admin' ? 'Quản trị viên' : 'Người dùng'
+          }.`
+        );
+      }
+      if (targets.some((t) => t.id === currentUser?.id) && succeeded.some((s) => s.id === currentUser?.id)) {
+        await onSelfUpdated?.();
+      }
+    } finally {
+      setBulkActionBusy(false);
+    }
+  };
+
+  const handleBulkAccountsSetDisabled = async (nextDisabled: boolean) => {
+    const targets = selectedAccountsList.filter(
+      (a) => a.id !== currentUser?.id && a.isDisabled !== nextDisabled
+    );
+    if (targets.length === 0) {
+      message.info('Không có tài khoản hợp lệ để thay đổi trạng thái khóa.');
+      return;
+    }
+    const targetIds = new Set(targets.map((t) => t.id));
+    const prevAccounts = accounts;
+
+    setAccounts((prev) =>
+      prev.map((a) =>
+        targetIds.has(a.id)
+          ? {
+              ...a,
+              isDisabled: nextDisabled,
+              activeSessionCount: nextDisabled ? 0 : a.activeSessionCount,
+            }
+          : a
+      )
+    );
+    setBulkActionBusy(true);
+
+    try {
+      const { succeeded, failed } = await runInBatches(targets, async (acc) => {
+        const res = await fetch('/api/accounts', {
+          method: 'PATCH',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ userId: acc.id, isDisabled: nextDisabled }),
+        });
+        if (res.status === 401) {
+          onUnauthorized();
+          throw new Error('Phiên đăng nhập hết hạn.');
+        }
+        const data = (await res.json()) as { error?: string };
+        if (!res.ok) throw new Error(data.error || 'Cập nhật thất bại.');
+      });
+
+      if (failed.length > 0) {
+        const failedIds = new Set(failed.map((f) => f.item.id));
+        const prevAccMap = new Map(prevAccounts.map((a) => [a.id, a]));
+        setAccounts((prev) =>
+          prev.map((a) => (failedIds.has(a.id) ? prevAccMap.get(a.id) || a : a))
+        );
+        message.warning(
+          `Thành công ${succeeded.length}, lỗi ${failed.length}: ${failed[0].error}`
+        );
+      } else {
+        message.success(
+          nextDisabled
+            ? `Đã vô hiệu hóa ${succeeded.length} tài khoản và thu hồi phiên.`
+            : `Đã kích hoạt lại ${succeeded.length} tài khoản.`
+        );
+      }
+    } finally {
+      setBulkActionBusy(false);
+    }
+  };
+
+  const handleBulkAccountsRevokeSessions = async () => {
+    const targets = selectedAccountsList;
+    if (targets.length === 0) return;
+    const targetIds = new Set(targets.map((t) => t.id));
+    const prevAccounts = accounts;
+    const prevTempAccounts = tempAccounts;
+
+    setAccounts((prev) =>
+      prev.map((a) => (targetIds.has(a.id) ? { ...a, activeSessionCount: 0 } : a))
+    );
+    setTempAccounts((prev) =>
+      prev.map((t) => (targetIds.has(t.userId) ? { ...t, activeSessionCount: 0 } : t))
+    );
+    setBulkActionBusy(true);
+
+    try {
+      const { succeeded, failed } = await runInBatches(targets, async (acc) => {
+        const res = await fetch('/api/accounts/sessions', {
+          method: 'DELETE',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ userId: acc.id, revokeAll: true }),
+        });
+        if (res.status === 401) {
+          onUnauthorized();
+          throw new Error('Phiên đăng nhập hết hạn.');
+        }
+        const data = (await res.json()) as { error?: string };
+        if (!res.ok) throw new Error(data.error || 'Thu hồi phiên thất bại.');
+      });
+
+      if (failed.length > 0) {
+        const failedIds = new Set(failed.map((f) => f.item.id));
+        const prevAccMap = new Map(prevAccounts.map((a) => [a.id, a]));
+        const prevTempMap = new Map(prevTempAccounts.map((t) => [t.userId, t]));
+        setAccounts((prev) =>
+          prev.map((a) => (failedIds.has(a.id) ? prevAccMap.get(a.id) || a : a))
+        );
+        setTempAccounts((prev) =>
+          prev.map((t) => (failedIds.has(t.userId) ? prevTempMap.get(t.userId) || t : t))
+        );
+        message.warning(
+          `Đã thu hồi phiên của ${succeeded.length} tài khoản, lỗi ${failed.length}.`
+        );
+      } else {
+        message.success(`Đã thu hồi toàn bộ phiên của ${succeeded.length} tài khoản đã chọn.`);
+      }
+    } finally {
+      setBulkActionBusy(false);
+    }
+  };
+
+  const handleBulkDeleteAccounts = async () => {
+    const targets = selectedAccountsList.filter((a) => a.id !== currentUser?.id);
+    if (targets.length === 0) {
+      message.warning('Không thể xóa tài khoản đang đăng nhập.');
+      return;
+    }
+    const targetIds = new Set(targets.map((t) => t.id));
+    const prevAccounts = accounts;
+    const prevTempAccounts = tempAccounts;
+    const prevTempGroups = tempGroups;
+
+    setAccounts((prev) => prev.filter((a) => !targetIds.has(a.id)));
+    setTempAccounts((prev) => prev.filter((t) => !targetIds.has(t.userId)));
+    setTempGroups((prev) =>
+      prev.map((g) => {
+        const nextMemberIds = (g.memberUserIds || []).filter((id) => !targetIds.has(id));
+        const removedFromGroup = prevTempAccounts.filter(
+          (t) => t.groupId === g.id && targetIds.has(t.userId)
+        ).length;
+        return removedFromGroup > 0
+          ? {
+              ...g,
+              memberCount: Math.max(0, g.memberCount - removedFromGroup),
+              memberUserIds: nextMemberIds,
+            }
+          : g;
+      })
+    );
+    setSelectedAccountIds((prev) => prev.filter((id) => !targetIds.has(id)));
+    if (sessionsTarget && targetIds.has(sessionsTarget.userId)) {
+      setSessionsTarget(null);
+    }
+    setBulkActionBusy(true);
+
+    try {
+      const { succeeded, failed } = await runInBatches(targets, async (acc) => {
+        const res = await fetch('/api/accounts', {
+          method: 'DELETE',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ userId: acc.id }),
+        });
+        if (res.status === 401) {
+          onUnauthorized();
+          throw new Error('Phiên đăng nhập hết hạn.');
+        }
+        const data = (await res.json()) as { error?: string };
+        if (!res.ok) throw new Error(data.error || 'Xóa thất bại.');
+      });
+
+      if (failed.length > 0) {
+        const failedIds = new Set(failed.map((f) => f.item.id));
+        const restoredAcc = prevAccounts.filter((a) => failedIds.has(a.id));
+        const restoredTemp = prevTempAccounts.filter((t) => failedIds.has(t.userId));
+        setAccounts((prev) => [...restoredAcc, ...prev]);
+        setTempAccounts((prev) => [...restoredTemp, ...prev]);
+        setTempGroups(prevTempGroups);
+        message.warning(
+          `Đã xóa ${succeeded.length} tài khoản, lỗi ${failed.length}: ${failed[0].error}`
+        );
+      } else {
+        message.success(`Đã xóa vĩnh viễn ${succeeded.length} tài khoản.`);
+      }
+    } finally {
+      setBulkActionBusy(false);
+    }
+  };
+
+  // --- Bulk actions for "Tài khoản tạm thời" (/accounts/temp) ---
+  const selectedTempRecords = useMemo(
+    () => tempAccounts.filter((t) => selectedTempIds.includes(t.userId)),
+    [selectedTempIds, tempAccounts]
+  );
+
+  const handleBulkTempSetRevoked = async (nextRevoked: boolean) => {
+    const targets = selectedTempRecords.filter((t) => Boolean(t.isRevoked) !== nextRevoked);
+    if (targets.length === 0) {
+      message.info('Không có tài khoản tạm nào cần thay đổi trạng thái.');
+      return;
+    }
+    const targetIds = new Set(targets.map((t) => t.userId));
+    const prevTempAccounts = tempAccounts;
+    const prevAccounts = accounts;
+
+    setTempAccounts((prev) =>
+      prev.map((t) => {
+        if (!targetIds.has(t.userId)) return t;
+        const st = computeClientTempStatus({ ...t, isRevoked: nextRevoked });
+        return {
+          ...t,
+          isRevoked: nextRevoked,
+          status: st,
+          activeSessionCount: nextRevoked ? 0 : t.activeSessionCount,
+        };
+      })
+    );
+    setAccounts((prev) =>
+      prev.map((a) => {
+        if (!targetIds.has(a.id) || !a.tempAccount) return a;
+        const st = computeClientTempStatus({ ...a.tempAccount, isRevoked: nextRevoked });
+        return {
+          ...a,
+          tempStatus: st,
+          activeSessionCount: nextRevoked ? 0 : a.activeSessionCount,
+          tempAccount: { ...a.tempAccount, isRevoked: nextRevoked, status: st },
+        };
+      })
+    );
+    setBulkActionBusy(true);
+
+    try {
+      const { succeeded, failed } = await runInBatches(targets, async (rec) => {
+        const res = await fetch('/api/accounts/temp', {
+          method: 'PATCH',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ userId: rec.userId, isRevoked: nextRevoked }),
+        });
+        if (res.status === 401) {
+          onUnauthorized();
+          throw new Error('Phiên đăng nhập hết hạn.');
+        }
+        const data = (await res.json()) as { error?: string };
+        if (!res.ok) throw new Error(data.error || 'Thao tác thất bại.');
+      });
+
+      if (failed.length > 0) {
+        const failedIds = new Set(failed.map((f) => f.item.userId));
+        const prevTempMap = new Map(prevTempAccounts.map((t) => [t.userId, t]));
+        const prevAccMap = new Map(prevAccounts.map((a) => [a.id, a]));
+        setTempAccounts((prev) =>
+          prev.map((t) => (failedIds.has(t.userId) ? prevTempMap.get(t.userId) || t : t))
+        );
+        setAccounts((prev) =>
+          prev.map((a) => (failedIds.has(a.id) ? prevAccMap.get(a.id) || a : a))
+        );
+        message.warning(`Thành công ${succeeded.length}, lỗi ${failed.length}: ${failed[0].error}`);
+      } else {
+        message.success(
+          nextRevoked
+            ? `Đã thu hồi ${succeeded.length} tài khoản tạm thời.`
+            : `Đã khôi phục ${succeeded.length} tài khoản tạm thời.`
+        );
+      }
+    } finally {
+      setBulkActionBusy(false);
+    }
+  };
+
+  const handleBulkTempSetRole = async (role: UserRole) => {
+    const targets = selectedTempRecords.filter((t) => t.role !== role);
+    if (targets.length === 0) {
+      message.info('Các tài khoản tạm đã chọn đều đã có vai trò này.');
+      return;
+    }
+    const targetIds = new Set(targets.map((t) => t.userId));
+    const prevTempAccounts = tempAccounts;
+    const prevAccounts = accounts;
+
+    setTempAccounts((prev) =>
+      prev.map((t) => (targetIds.has(t.userId) ? { ...t, role } : t))
+    );
+    setAccounts((prev) =>
+      prev.map((a) =>
+        targetIds.has(a.id)
+          ? {
+              ...a,
+              role,
+              tempAccount: a.tempAccount ? { ...a.tempAccount, role } : null,
+            }
+          : a
+      )
+    );
+    setBulkActionBusy(true);
+
+    try {
+      const { succeeded, failed } = await runInBatches(targets, async (rec) => {
+        const res = await fetch('/api/accounts/temp', {
+          method: 'PATCH',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ userId: rec.userId, role }),
+        });
+        if (res.status === 401) {
+          onUnauthorized();
+          throw new Error('Phiên đăng nhập hết hạn.');
+        }
+        const data = (await res.json()) as { error?: string };
+        if (!res.ok) throw new Error(data.error || 'Cập nhật thất bại.');
+      });
+
+      if (failed.length > 0) {
+        const failedIds = new Set(failed.map((f) => f.item.userId));
+        const prevTempMap = new Map(prevTempAccounts.map((t) => [t.userId, t]));
+        const prevAccMap = new Map(prevAccounts.map((a) => [a.id, a]));
+        setTempAccounts((prev) =>
+          prev.map((t) => (failedIds.has(t.userId) ? prevTempMap.get(t.userId) || t : t))
+        );
+        setAccounts((prev) =>
+          prev.map((a) => (failedIds.has(a.id) ? prevAccMap.get(a.id) || a : a))
+        );
+        message.warning(`Thành công ${succeeded.length}, lỗi ${failed.length}.`);
+      } else {
+        message.success(
+          `Đã cập nhật vai trò cho ${succeeded.length} tài khoản tạm thời.`
+        );
+      }
+    } finally {
+      setBulkActionBusy(false);
+    }
+  };
+
+  const handleBulkAssignTempGroup = async () => {
+    const targets = selectedTempRecords;
+    if (targets.length === 0) return;
+    const targetGroupId = bulkAssignGroupValue === 'none' ? null : bulkAssignGroupValue;
+    const matchedGroup = targetGroupId
+      ? tempGroups.find((g) => g.id === targetGroupId) || null
+      : null;
+
+    const targetIds = new Set(targets.map((t) => t.userId));
+    const prevTempAccounts = tempAccounts;
+    const prevAccounts = accounts;
+    const prevTempGroups = tempGroups;
+
+    setTempAccounts((prev) =>
+      prev.map((t) => {
+        if (!targetIds.has(t.userId)) return t;
+        const nextRec: TempAccountRecordDto = matchedGroup
+          ? {
+              ...t,
+              groupId: matchedGroup.id,
+              groupName: matchedGroup.name,
+              activationAt: matchedGroup.activationAt,
+              expiresAt: matchedGroup.expiresAt,
+            }
+          : { ...t, groupId: null, groupName: '' };
+        nextRec.status = computeClientTempStatus(nextRec);
+        return nextRec;
+      })
+    );
+    setAccounts((prev) =>
+      prev.map((a) => {
+        if (!targetIds.has(a.id) || !a.tempAccount) return a;
+        const nextRec: TempAccountRecordDto = matchedGroup
+          ? {
+              ...a.tempAccount,
+              groupId: matchedGroup.id,
+              groupName: matchedGroup.name,
+              activationAt: matchedGroup.activationAt,
+              expiresAt: matchedGroup.expiresAt,
+            }
+          : { ...a.tempAccount, groupId: null, groupName: '' };
+        const st = computeClientTempStatus(nextRec);
+        nextRec.status = st;
+        return { ...a, tempAccount: nextRec, tempStatus: st };
+      })
+    );
+    setBulkAssignGroupOpen(false);
+    setBulkActionBusy(true);
+
+    try {
+      const { succeeded, failed } = await runInBatches(targets, async (rec) => {
+        const res = await fetch('/api/accounts/temp', {
+          method: 'PATCH',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ userId: rec.userId, groupId: targetGroupId }),
+        });
+        if (res.status === 401) {
+          onUnauthorized();
+          throw new Error('Phiên đăng nhập hết hạn.');
+        }
+        const data = (await res.json()) as {
+          error?: string;
+          status?: TempAccountStatus;
+          accessTokenLinkPath?: string;
+        };
+        if (!res.ok) throw new Error(data.error || 'Gán nhóm thất bại.');
+        if (data.status || data.accessTokenLinkPath) {
+          setTempAccounts((prev) =>
+            prev.map((t) =>
+              t.userId === rec.userId
+                ? {
+                    ...t,
+                    ...(data.status ? { status: data.status } : {}),
+                    ...(data.accessTokenLinkPath
+                      ? { accessTokenLinkPath: data.accessTokenLinkPath }
+                      : {}),
+                  }
+                : t
+            )
+          );
+        }
+      });
+
+      const succeededIds = new Set(succeeded.map((s) => s.userId));
+      setTempGroups((prev) =>
+        prev.map((g) => {
+          const prevMemberSet = new Set(
+            g.memberUserIds ||
+              prevTempAccounts.filter((t) => t.groupId === g.id).map((t) => t.userId)
+          );
+          for (const sid of succeededIds) {
+            if (g.id === targetGroupId) prevMemberSet.add(sid);
+            else prevMemberSet.delete(sid);
+          }
+          const nextIds = Array.from(prevMemberSet);
+          return { ...g, memberCount: nextIds.length, memberUserIds: nextIds };
+        })
+      );
+
+      if (failed.length > 0) {
+        const failedIds = new Set(failed.map((f) => f.item.userId));
+        const prevTempMap = new Map(prevTempAccounts.map((t) => [t.userId, t]));
+        const prevAccMap = new Map(prevAccounts.map((a) => [a.id, a]));
+        setTempAccounts((prev) =>
+          prev.map((t) => (failedIds.has(t.userId) ? prevTempMap.get(t.userId) || t : t))
+        );
+        setAccounts((prev) =>
+          prev.map((a) => (failedIds.has(a.id) ? prevAccMap.get(a.id) || a : a))
+        );
+        message.warning(`Đã gán ${succeeded.length}, lỗi ${failed.length}: ${failed[0].error}`);
+      } else {
+        message.success(
+          matchedGroup
+            ? `Đã chuyển ${succeeded.length} tài khoản vào nhóm "${matchedGroup.name}".`
+            : `Đã gỡ ${succeeded.length} tài khoản khỏi nhóm.`
+        );
+      }
+    } catch {
+      setTempGroups(prevTempGroups);
+    } finally {
+      setBulkActionBusy(false);
+    }
+  };
+
+  const handleBulkDeleteTempAccounts = async () => {
+    const targets = selectedTempRecords.filter((t) => t.userId !== currentUser?.id);
+    if (targets.length === 0) return;
+    const targetIds = new Set(targets.map((t) => t.userId));
+    const prevTempAccounts = tempAccounts;
+    const prevAccounts = accounts;
+    const prevTempGroups = tempGroups;
+
+    setTempAccounts((prev) => prev.filter((t) => !targetIds.has(t.userId)));
+    setAccounts((prev) => prev.filter((a) => !targetIds.has(a.id)));
+    setTempGroups((prev) =>
+      prev.map((g) => {
+        const nextIds = (g.memberUserIds || []).filter((id) => !targetIds.has(id));
+        const removed = prevTempAccounts.filter(
+          (t) => t.groupId === g.id && targetIds.has(t.userId)
+        ).length;
+        return removed > 0
+          ? {
+              ...g,
+              memberCount: Math.max(0, g.memberCount - removed),
+              memberUserIds: nextIds,
+            }
+          : g;
+      })
+    );
+    setSelectedTempIds((prev) => prev.filter((id) => !targetIds.has(id)));
+    setBulkActionBusy(true);
+
+    try {
+      const { succeeded, failed } = await runInBatches(targets, async (rec) => {
+        const res = await fetch('/api/accounts/temp', {
+          method: 'DELETE',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ userId: rec.userId }),
+        });
+        if (res.status === 401) {
+          onUnauthorized();
+          throw new Error('Phiên đăng nhập hết hạn.');
+        }
+        const data = (await res.json()) as { error?: string };
+        if (!res.ok) throw new Error(data.error || 'Xóa thất bại.');
+      });
+
+      if (failed.length > 0) {
+        const failedIds = new Set(failed.map((f) => f.item.userId));
+        setTempAccounts((prev) => [
+          ...prevTempAccounts.filter((t) => failedIds.has(t.userId)),
+          ...prev,
+        ]);
+        setAccounts((prev) => [
+          ...prevAccounts.filter((a) => failedIds.has(a.id)),
+          ...prev,
+        ]);
+        setTempGroups(prevTempGroups);
+        message.warning(`Đã xóa ${succeeded.length}, lỗi ${failed.length}: ${failed[0].error}`);
+      } else {
+        message.success(`Đã xóa vĩnh viễn ${succeeded.length} tài khoản tạm thời.`);
+      }
+    } finally {
+      setBulkActionBusy(false);
     }
   };
 
@@ -2379,21 +3107,13 @@ export const AccountsManagementPage: React.FC<AccountsManagementPageProps> = ({
       width: 245,
       render: (_, rec) => (
         <Space size={4} wrap>
-          <Tooltip title="Sao chép liên kết truy cập phiên nhanh">
+          <Tooltip title="Xem QR & Liên kết truy cập nhanh">
             <Button
               size="small"
-              icon={<LinkOutlined />}
+              icon={<QrcodeOutlined />}
+              loading={quickAccessLoading}
               disabled={rec.status === 'expired' || rec.status === 'revoked'}
-              onClick={() => {
-                if (rec.accessTokenLinkPath) {
-                  void handleCopyText(
-                    `${window.location.origin}${rec.accessTokenLinkPath}`,
-                    'liên kết phiên tạm thời'
-                  );
-                } else {
-                  void handleIssueTempSession(rec.userId, false);
-                }
-              }}
+              onClick={() => void openQuickAccessForTempRecords([rec])}
             />
           </Tooltip>
           <Tooltip title="Quản lý / Tạo / Thu hồi phiên">
@@ -2790,22 +3510,180 @@ export const AccountsManagementPage: React.FC<AccountsManagementPageProps> = ({
                         </Col>
                       </Row>
 
+                      {selectedAccountIds.length > 0 && (
+                        <Card
+                          size="small"
+                          style={{
+                            background: token.colorInfoBg,
+                            borderColor: token.colorInfoBorder,
+                          }}
+                        >
+                          <Flex wrap="wrap" gap={8} justify="space-between" align="center">
+                            <Space size={8} wrap>
+                              <Tag color="blue" style={{ marginInlineEnd: 0 }}>
+                                Đã chọn {selectedAccountIds.length} tài khoản
+                              </Tag>
+                              <Button
+                                size="small"
+                                icon={<CloseOutlined />}
+                                onClick={() => setSelectedAccountIds([])}
+                              >
+                                Bỏ chọn
+                              </Button>
+                            </Space>
+                            <Space size={6} wrap>
+                              <Popconfirm
+                                title={`Đặt ${selectedAccountIds.length} tài khoản thành Quản trị viên?`}
+                                okText="Xác nhận"
+                                cancelText="Hủy"
+                                onConfirm={() => void handleBulkAccountsSetRole('admin')}
+                              >
+                                <Button
+                                  size="small"
+                                  icon={<SafetyCertificateOutlined />}
+                                  loading={bulkActionBusy}
+                                >
+                                  Đặt Admin
+                                </Button>
+                              </Popconfirm>
+                              <Popconfirm
+                                title={`Đặt ${selectedAccountIds.length} tài khoản thành Người dùng thường?`}
+                                okText="Xác nhận"
+                                cancelText="Hủy"
+                                onConfirm={() => void handleBulkAccountsSetRole('normal')}
+                              >
+                                <Button
+                                  size="small"
+                                  icon={<UserOutlined />}
+                                  loading={bulkActionBusy}
+                                >
+                                  Đặt Người dùng
+                                </Button>
+                              </Popconfirm>
+                              <Popconfirm
+                                title={`Thu hồi toàn bộ phiên của ${selectedAccountIds.length} tài khoản?`}
+                                okText="Thu hồi"
+                                cancelText="Hủy"
+                                onConfirm={() => void handleBulkAccountsRevokeSessions()}
+                              >
+                                <Button
+                                  size="small"
+                                  icon={<KeyOutlined />}
+                                  loading={bulkActionBusy}
+                                >
+                                  Thu hồi phiên
+                                </Button>
+                              </Popconfirm>
+                              <Popconfirm
+                                title={`Vô hiệu hóa các tài khoản đã chọn?`}
+                                okText="Vô hiệu hóa"
+                                cancelText="Hủy"
+                                onConfirm={() => void handleBulkAccountsSetDisabled(true)}
+                              >
+                                <Button
+                                  size="small"
+                                  danger
+                                  icon={<LockOutlined />}
+                                  loading={bulkActionBusy}
+                                >
+                                  Vô hiệu hóa
+                                </Button>
+                              </Popconfirm>
+                              <Popconfirm
+                                title={`Kích hoạt lại các tài khoản đã chọn?`}
+                                okText="Kích hoạt"
+                                cancelText="Hủy"
+                                onConfirm={() => void handleBulkAccountsSetDisabled(false)}
+                              >
+                                <Button
+                                  size="small"
+                                  icon={<UnlockOutlined />}
+                                  loading={bulkActionBusy}
+                                >
+                                  Kích hoạt lại
+                                </Button>
+                              </Popconfirm>
+                              <Popconfirm
+                                title={`Xóa vĩnh viễn ${selectedAccountIds.length} tài khoản đã chọn?`}
+                                description="Tài khoản đang đăng nhập sẽ được giữ lại. Hành động này không thể hoàn tác."
+                                okText="Xóa"
+                                okButtonProps={{ danger: true }}
+                                cancelText="Hủy"
+                                onConfirm={() => void handleBulkDeleteAccounts()}
+                              >
+                                <Button
+                                  size="small"
+                                  danger
+                                  icon={<DeleteOutlined />}
+                                  loading={bulkActionBusy}
+                                >
+                                  Xóa đã chọn
+                                </Button>
+                              </Popconfirm>
+                            </Space>
+                          </Flex>
+                        </Card>
+                      )}
+
                       {isMobile ? (
                         filteredAccounts.length === 0 ? (
                           <Empty description="Không có tài khoản phù hợp." />
                         ) : (
                           <Flex vertical gap={10}>
+                            <Flex justify="space-between" align="center">
+                              <Checkbox
+                                checked={
+                                  filteredAccounts.length > 0 &&
+                                  filteredAccounts.every((a) => selectedAccountIds.includes(a.id))
+                                }
+                                indeterminate={
+                                  filteredAccounts.some((a) => selectedAccountIds.includes(a.id)) &&
+                                  !filteredAccounts.every((a) => selectedAccountIds.includes(a.id))
+                                }
+                                onChange={(e) => {
+                                  if (e.target.checked) {
+                                    setSelectedAccountIds(filteredAccounts.map((a) => a.id));
+                                  } else {
+                                    const visible = new Set(filteredAccounts.map((a) => a.id));
+                                    setSelectedAccountIds((prev) =>
+                                      prev.filter((id) => !visible.has(id))
+                                    );
+                                  }
+                                }}
+                              >
+                                Chọn tất cả ({filteredAccounts.length})
+                              </Checkbox>
+                            </Flex>
                             {filteredAccounts.map((acc) => {
                               const isSelf = acc.id === currentUser?.id;
                               const init = (acc.fullName || acc.username || 'U')
                                 .trim()
                                 .charAt(0)
                                 .toUpperCase();
+                              const isChecked = selectedAccountIds.includes(acc.id);
                               return (
-                                <Card key={acc.id} size="small">
+                                <Card
+                                  key={acc.id}
+                                  size="small"
+                                  style={
+                                    isChecked
+                                      ? { borderColor: token.colorPrimary }
+                                      : undefined
+                                  }
+                                >
                                   <Flex vertical gap={8}>
                                     <Flex justify="space-between" align="flex-start" gap={8}>
                                       <Space size={10} align="center" style={{ minWidth: 0 }}>
+                                        <Checkbox
+                                          checked={isChecked}
+                                          onChange={(e) => {
+                                            setSelectedAccountIds((prev) =>
+                                              e.target.checked
+                                                ? Array.from(new Set([...prev, acc.id]))
+                                                : prev.filter((id) => id !== acc.id)
+                                            );
+                                          }}
+                                        />
                                         <Avatar src={acc.avatarUrl || undefined} size={34}>
                                           {!acc.avatarUrl ? init : null}
                                         </Avatar>
@@ -2941,6 +3819,11 @@ export const AccountsManagementPage: React.FC<AccountsManagementPageProps> = ({
                           loading={loading}
                           dataSource={filteredAccounts}
                           columns={accountsColumns}
+                          rowSelection={{
+                            selectedRowKeys: selectedAccountIds,
+                            preserveSelectedRowKeys: true,
+                            onChange: (keys) => setSelectedAccountIds(keys.map(String)),
+                          }}
                           scroll={{ x: 'max-content' }}
                           pagination={{ pageSize: 10, showSizeChanger: true }}
                           locale={{
@@ -2969,6 +3852,24 @@ export const AccountsManagementPage: React.FC<AccountsManagementPageProps> = ({
                           onClick={() => void fetchAllData()}
                         >
                           Làm mới
+                        </Button>
+                        <Button
+                          icon={<FileWordOutlined />}
+                          loading={exportingDocx}
+                          disabled={
+                            selectedTempRecords.length === 0 && filteredTempAccounts.length === 0
+                          }
+                          onClick={() =>
+                            void handleExportTempDocx(
+                              selectedTempRecords.length > 0
+                                ? selectedTempRecords
+                                : filteredTempAccounts
+                            )
+                          }
+                        >
+                          {selectedTempRecords.length > 0
+                            ? `Xuất DOCX (${selectedTempRecords.length})`
+                            : `Xuất DOCX (${filteredTempAccounts.length})`}
                         </Button>
                         <Button icon={<FolderOutlined />} onClick={openCreateGroupModal}>
                           Tạo nhóm
@@ -3244,23 +4145,206 @@ export const AccountsManagementPage: React.FC<AccountsManagementPageProps> = ({
                         </Col>
                       </Row>
 
+                      {selectedTempIds.length > 0 && (
+                        <Card
+                          size="small"
+                          style={{
+                            background: token.colorInfoBg,
+                            borderColor: token.colorInfoBorder,
+                          }}
+                        >
+                          <Flex wrap="wrap" gap={8} justify="space-between" align="center">
+                            <Space size={8} wrap>
+                              <Tag color="blue" style={{ marginInlineEnd: 0 }}>
+                                Đã chọn {selectedTempIds.length} tài khoản tạm
+                              </Tag>
+                              <Button
+                                size="small"
+                                icon={<CloseOutlined />}
+                                onClick={() => setSelectedTempIds([])}
+                              >
+                                Bỏ chọn
+                              </Button>
+                            </Space>
+                            <Space size={6} wrap>
+                              <Button
+                                size="small"
+                                type="primary"
+                                icon={<QrcodeOutlined />}
+                                loading={quickAccessLoading}
+                                onClick={() =>
+                                  void openQuickAccessForTempRecords(selectedTempRecords)
+                                }
+                              >
+                                QR & Liên kết ({selectedTempRecords.length})
+                              </Button>
+                              <Button
+                                size="small"
+                                icon={<FileWordOutlined />}
+                                loading={exportingDocx}
+                                onClick={() => void handleExportTempDocx(selectedTempRecords)}
+                              >
+                                Xuất DOCX
+                              </Button>
+                              <Button
+                                size="small"
+                                icon={<FolderOutlined />}
+                                loading={bulkActionBusy}
+                                onClick={() => {
+                                  setBulkAssignGroupValue('none');
+                                  setBulkAssignGroupOpen(true);
+                                }}
+                              >
+                                Gán nhóm
+                              </Button>
+                              <Popconfirm
+                                title={`Đặt ${selectedTempRecords.length} tài khoản tạm thành Admin?`}
+                                okText="Xác nhận"
+                                cancelText="Hủy"
+                                onConfirm={() => void handleBulkTempSetRole('admin')}
+                              >
+                                <Button
+                                  size="small"
+                                  icon={<SafetyCertificateOutlined />}
+                                  loading={bulkActionBusy}
+                                >
+                                  Đặt Admin
+                                </Button>
+                              </Popconfirm>
+                              <Popconfirm
+                                title={`Đặt ${selectedTempRecords.length} tài khoản tạm thành Người dùng?`}
+                                okText="Xác nhận"
+                                cancelText="Hủy"
+                                onConfirm={() => void handleBulkTempSetRole('normal')}
+                              >
+                                <Button
+                                  size="small"
+                                  icon={<UserOutlined />}
+                                  loading={bulkActionBusy}
+                                >
+                                  Đặt Người dùng
+                                </Button>
+                              </Popconfirm>
+                              <Popconfirm
+                                title={`Thu hồi ${selectedTempRecords.length} tài khoản tạm thời đã chọn?`}
+                                okText="Thu hồi"
+                                cancelText="Hủy"
+                                onConfirm={() => void handleBulkTempSetRevoked(true)}
+                              >
+                                <Button
+                                  size="small"
+                                  danger
+                                  icon={<StopOutlined />}
+                                  loading={bulkActionBusy}
+                                >
+                                  Thu hồi
+                                </Button>
+                              </Popconfirm>
+                              <Popconfirm
+                                title={`Khôi phục các tài khoản tạm thời đã chọn?`}
+                                okText="Khôi phục"
+                                cancelText="Hủy"
+                                onConfirm={() => void handleBulkTempSetRevoked(false)}
+                              >
+                                <Button
+                                  size="small"
+                                  icon={<CheckCircleOutlined />}
+                                  loading={bulkActionBusy}
+                                >
+                                  Khôi phục
+                                </Button>
+                              </Popconfirm>
+                              <Popconfirm
+                                title={`Xóa vĩnh viễn ${selectedTempRecords.length} tài khoản tạm thời?`}
+                                okText="Xóa"
+                                okButtonProps={{ danger: true }}
+                                cancelText="Hủy"
+                                onConfirm={() => void handleBulkDeleteTempAccounts()}
+                              >
+                                <Button
+                                  size="small"
+                                  danger
+                                  icon={<DeleteOutlined />}
+                                  loading={bulkActionBusy}
+                                >
+                                  Xóa
+                                </Button>
+                              </Popconfirm>
+                            </Space>
+                          </Flex>
+                        </Card>
+                      )}
+
                       {isMobile ? (
                         filteredTempAccounts.length === 0 ? (
                           <Empty description="Chưa có tài khoản tạm thời nào." />
                         ) : (
                           <Flex vertical gap={10}>
-                            {filteredTempAccounts.map((rec) => (
-                              <Card key={rec.userId} size="small">
+                            <Flex justify="space-between" align="center">
+                              <Checkbox
+                                checked={
+                                  filteredTempAccounts.length > 0 &&
+                                  filteredTempAccounts.every((t) =>
+                                    selectedTempIds.includes(t.userId)
+                                  )
+                                }
+                                indeterminate={
+                                  filteredTempAccounts.some((t) =>
+                                    selectedTempIds.includes(t.userId)
+                                  ) &&
+                                  !filteredTempAccounts.every((t) =>
+                                    selectedTempIds.includes(t.userId)
+                                  )
+                                }
+                                onChange={(e) => {
+                                  if (e.target.checked) {
+                                    setSelectedTempIds(filteredTempAccounts.map((t) => t.userId));
+                                  } else {
+                                    const visible = new Set(
+                                      filteredTempAccounts.map((t) => t.userId)
+                                    );
+                                    setSelectedTempIds((prev) =>
+                                      prev.filter((id) => !visible.has(id))
+                                    );
+                                  }
+                                }}
+                              >
+                                Chọn tất cả ({filteredTempAccounts.length})
+                              </Checkbox>
+                            </Flex>
+                            {filteredTempAccounts.map((rec) => {
+                              const isChecked = selectedTempIds.includes(rec.userId);
+                              return (
+                              <Card
+                                key={rec.userId}
+                                size="small"
+                                style={
+                                  isChecked ? { borderColor: token.colorPrimary } : undefined
+                                }
+                              >
                                 <Flex vertical gap={8}>
                                   <Flex justify="space-between" align="flex-start" gap={8}>
-                                    <div style={{ minWidth: 0 }}>
-                                      <Typography.Text strong>
-                                        {rec.displayName || rec.username}
-                                      </Typography.Text>
-                                      <div style={{ fontSize: 12, color: token.colorTextSecondary }}>
-                                        <Typography.Text code>{rec.username}</Typography.Text>
+                                    <Space size={8} align="start" style={{ minWidth: 0 }}>
+                                      <Checkbox
+                                        checked={isChecked}
+                                        style={{ marginTop: 2 }}
+                                        onChange={(e) => {
+                                          setSelectedTempIds((prev) =>
+                                            e.target.checked
+                                              ? Array.from(new Set([...prev, rec.userId]))
+                                              : prev.filter((id) => id !== rec.userId)
+                                          );
+                                        }}
+                                      />
+                                      <div style={{ minWidth: 0 }}>
+                                        <Typography.Text strong>
+                                          {rec.displayName || rec.username}
+                                        </Typography.Text>
+                                        <div style={{ fontSize: 12, color: token.colorTextSecondary }}>
+                                          <Typography.Text code>{rec.username}</Typography.Text>
+                                        </div>
                                       </div>
-                                    </div>
+                                    </Space>
                                     {renderTempStatusTag(rec.status)}
                                   </Flex>
 
@@ -3311,21 +4395,15 @@ export const AccountsManagementPage: React.FC<AccountsManagementPageProps> = ({
                                     <Space size={6} wrap>
                                       <Button
                                         size="small"
-                                        icon={<LinkOutlined />}
+                                        icon={<QrcodeOutlined />}
+                                        loading={quickAccessLoading}
                                         disabled={
                                           rec.status === 'expired' || rec.status === 'revoked'
                                         }
-                                        onClick={() => {
-                                          if (rec.accessTokenLinkPath) {
-                                            void handleCopyText(
-                                              `${window.location.origin}${rec.accessTokenLinkPath}`,
-                                              'liên kết phiên'
-                                            );
-                                          } else {
-                                            void handleIssueTempSession(rec.userId, false);
-                                          }
-                                        }}
-                                      />
+                                        onClick={() => void openQuickAccessForTempRecords([rec])}
+                                      >
+                                        QR & Link
+                                      </Button>
                                       <Button
                                         size="small"
                                         icon={<EditOutlined />}
@@ -3368,7 +4446,8 @@ export const AccountsManagementPage: React.FC<AccountsManagementPageProps> = ({
                                   </Flex>
                                 </Flex>
                               </Card>
-                            ))}
+                              );
+                            })}
                           </Flex>
                         )
                       ) : (
@@ -3377,6 +4456,11 @@ export const AccountsManagementPage: React.FC<AccountsManagementPageProps> = ({
                           loading={loading}
                           dataSource={filteredTempAccounts}
                           columns={tempColumns}
+                          rowSelection={{
+                            selectedRowKeys: selectedTempIds,
+                            preserveSelectedRowKeys: true,
+                            onChange: (keys) => setSelectedTempIds(keys.map(String)),
+                          }}
                           scroll={{ x: 'max-content' }}
                           pagination={{ pageSize: 10, showSizeChanger: true }}
                           locale={{
@@ -4294,6 +5378,23 @@ export const AccountsManagementPage: React.FC<AccountsManagementPageProps> = ({
         title={bulkResult?.title || 'Kết quả tạo nhiều tài khoản'}
         onCancel={() => setBulkResult(null)}
         footer={[
+          ...(bulkResultDocxItems && bulkResultDocxItems.length > 0
+            ? [
+                <Button
+                  key="docx"
+                  icon={<FileWordOutlined />}
+                  loading={exportingDocx}
+                  onClick={() =>
+                    void handleExportTempDocx(
+                      bulkResultDocxItems,
+                      'tai-khoan-tam-thoi-vua-tao'
+                    )
+                  }
+                >
+                  Xuất DOCX
+                </Button>,
+              ]
+            : []),
           <Button
             key="csv"
             icon={<DownloadOutlined />}
@@ -4610,6 +5711,295 @@ export const AccountsManagementPage: React.FC<AccountsManagementPageProps> = ({
           ]}
         />
       </Drawer>
+
+      {/* Modal: Quick Access QR Code & Copy Link (with Carousel for multiple selected accounts) */}
+      <Modal
+        open={quickAccessItems.length > 0}
+        title={
+          <Space size={8}>
+            <QrcodeOutlined />
+            <span>
+              QR & Liên kết truy cập nhanh
+              {quickAccessItems.length > 1
+                ? ` (${quickAccessSlide + 1}/${quickAccessItems.length})`
+                : ''}
+            </span>
+          </Space>
+        }
+        onCancel={() => {
+          setQuickAccessItems([]);
+          setQuickAccessSlide(0);
+        }}
+        width={520}
+        style={{ maxWidth: 'calc(100vw - 24px)' }}
+        footer={
+          quickAccessItems.length > 1
+            ? [
+                <Button
+                  key="docx"
+                  icon={<FileWordOutlined />}
+                  loading={exportingDocx}
+                  onClick={() => void handleExportTempDocx(quickAccessItems)}
+                >
+                  Xuất DOCX
+                </Button>,
+                <Button
+                  key="copyAll"
+                  icon={<CopyOutlined />}
+                  onClick={() => {
+                    const txt = quickAccessItems
+                      .map(
+                        (item) =>
+                          `${item.displayName || item.username} (${item.username}): ${window.location.origin}${item.accessTokenLinkPath || ''}`
+                      )
+                      .join('\n');
+                    void handleCopyText(txt, 'tất cả liên kết');
+                  }}
+                >
+                  Sao chép tất cả
+                </Button>,
+                <Button
+                  key="close"
+                  type="primary"
+                  onClick={() => {
+                    setQuickAccessItems([]);
+                    setQuickAccessSlide(0);
+                  }}
+                >
+                  Đóng
+                </Button>,
+              ]
+            : [
+                <Button
+                  key="close"
+                  type="primary"
+                  onClick={() => {
+                    setQuickAccessItems([]);
+                    setQuickAccessSlide(0);
+                  }}
+                >
+                  Đóng
+                </Button>,
+              ]
+        }
+      >
+        {quickAccessItems.length === 1 &&
+          (() => {
+            const item = quickAccessItems[0];
+            const fullUrl = `${window.location.origin}${item.accessTokenLinkPath || ''}`;
+            return (
+              <Flex vertical gap={12} align="center">
+                <div style={{ textAlign: 'center' }}>
+                  <Space size={6} wrap style={{ justifyContent: 'center' }}>
+                    <Typography.Text strong style={{ fontSize: 15 }}>
+                      {item.displayName || item.username}
+                    </Typography.Text>
+                    <Typography.Text code>{item.username}</Typography.Text>
+                    {renderTempStatusTag(item.status)}
+                  </Space>
+                  <div style={{ fontSize: 12, color: token.colorTextSecondary, marginTop: 4 }}>
+                    {item.activationAt
+                      ? `Kích hoạt: ${formatDateTime(item.activationAt)} · `
+                      : 'Kích hoạt bất kỳ lúc nào · '}
+                    Hết hạn: {formatDateTime(item.expiresAt)}
+                  </div>
+                </div>
+
+                {item.status === 'pending_activation' && (
+                  <Alert
+                    style={{ width: '100%' }}
+                    type="info"
+                    showIcon
+                    message={`Tài khoản sẽ mở khóa từ ${formatDateTime(item.activationAt)} (GMT+7).`}
+                  />
+                )}
+
+                <div
+                  style={{
+                    background: '#ffffff',
+                    padding: 14,
+                    borderRadius: 12,
+                    border: `1px solid ${token.colorBorderSecondary}`,
+                    display: 'inline-flex',
+                  }}
+                >
+                  <QRCode value={fullUrl} size={200} bordered={false} />
+                </div>
+
+                <div style={{ width: '100%' }}>
+                  <div style={{ marginBottom: 4, fontSize: 13 }}>
+                    <strong>Liên kết truy cập nhanh:</strong>
+                  </div>
+                  <Space.Compact style={{ width: '100%' }}>
+                    <Input readOnly value={fullUrl} />
+                    <Button
+                      type="primary"
+                      icon={<CopyOutlined />}
+                      onClick={() => void handleCopyText(fullUrl, 'liên kết truy cập nhanh')}
+                    >
+                      Sao chép liên kết
+                    </Button>
+                  </Space.Compact>
+                </div>
+              </Flex>
+            );
+          })()}
+
+        {quickAccessItems.length > 1 && (
+          <Flex vertical gap={12}>
+            <Flex justify="space-between" align="center" gap={8}>
+              <Button
+                size="small"
+                icon={<LeftOutlined />}
+                onClick={() => quickCarouselRef.current?.prev()}
+              >
+                Trước
+              </Button>
+              <Typography.Text type="secondary" style={{ fontSize: 12.5 }}>
+                Tài khoản {quickAccessSlide + 1} / {quickAccessItems.length}
+              </Typography.Text>
+              <Button
+                size="small"
+                icon={<RightOutlined />}
+                iconPlacement="end"
+                onClick={() => quickCarouselRef.current?.next()}
+              >
+                Tiếp
+              </Button>
+            </Flex>
+
+            <Carousel
+              ref={quickCarouselRef}
+              dots={false}
+              afterChange={(idx) => setQuickAccessSlide(idx)}
+            >
+              {quickAccessItems.map((item) => {
+                const fullUrl = `${window.location.origin}${item.accessTokenLinkPath || ''}`;
+                return (
+                  <div key={item.userId}>
+                    <Flex
+                      vertical
+                      gap={12}
+                      align="center"
+                      style={{ padding: '4px 4px 8px 4px' }}
+                    >
+                      <div style={{ textAlign: 'center' }}>
+                        <Space size={6} wrap style={{ justifyContent: 'center' }}>
+                          <Typography.Text strong style={{ fontSize: 15 }}>
+                            {item.displayName || item.username}
+                          </Typography.Text>
+                          <Typography.Text code>{item.username}</Typography.Text>
+                          {item.groupName && (
+                            <Tag color="purple" icon={<FolderOutlined />}>
+                              {item.groupName}
+                            </Tag>
+                          )}
+                          {renderTempStatusTag(item.status)}
+                        </Space>
+                        <div
+                          style={{
+                            fontSize: 12,
+                            color: token.colorTextSecondary,
+                            marginTop: 4,
+                          }}
+                        >
+                          {item.activationAt
+                            ? `Kích hoạt: ${formatDateTime(item.activationAt)} · `
+                            : 'Kích hoạt bất kỳ lúc nào · '}
+                          Hết hạn: {formatDateTime(item.expiresAt)}
+                        </div>
+                      </div>
+
+                      <div
+                        style={{
+                          background: '#ffffff',
+                          padding: 14,
+                          borderRadius: 12,
+                          border: `1px solid ${token.colorBorderSecondary}`,
+                          display: 'inline-flex',
+                        }}
+                      >
+                        <QRCode value={fullUrl} size={196} bordered={false} />
+                      </div>
+
+                      <div style={{ width: '100%' }}>
+                        <Space.Compact style={{ width: '100%' }}>
+                          <Input readOnly value={fullUrl} />
+                          <Button
+                            type="primary"
+                            icon={<CopyOutlined />}
+                            onClick={() =>
+                              void handleCopyText(fullUrl, `liên kết của ${item.username}`)
+                            }
+                          >
+                            Sao chép liên kết
+                          </Button>
+                        </Space.Compact>
+                      </div>
+                    </Flex>
+                  </div>
+                );
+              })}
+            </Carousel>
+            <Flex justify="center" gap={6} wrap="wrap">
+              {quickAccessItems.map((item, idx) => (
+                <Tooltip key={item.userId} title={item.displayName || item.username}>
+                  <button
+                    type="button"
+                    aria-label={`Xem QR của ${item.username}`}
+                    onClick={() => {
+                      quickCarouselRef.current?.goTo(idx);
+                      setQuickAccessSlide(idx);
+                    }}
+                    style={{
+                      width: idx === quickAccessSlide ? 22 : 8,
+                      height: 8,
+                      borderRadius: 999,
+                      border: 0,
+                      padding: 0,
+                      cursor: 'pointer',
+                      background:
+                        idx === quickAccessSlide ? token.colorPrimary : token.colorBorderSecondary,
+                      transition: 'all 0.2s ease',
+                    }}
+                  />
+                </Tooltip>
+              ))}
+            </Flex>
+          </Flex>
+        )}
+      </Modal>
+
+      {/* Modal: Bulk Assign Temporary Accounts to Group */}
+      <Modal
+        open={bulkAssignGroupOpen}
+        title={`Gán nhóm cho ${selectedTempRecords.length} tài khoản tạm thời`}
+        onCancel={() => setBulkAssignGroupOpen(false)}
+        okText="Áp dụng"
+        cancelText="Hủy"
+        confirmLoading={bulkActionBusy}
+        onOk={() => void handleBulkAssignTempGroup()}
+        width={440}
+        style={{ maxWidth: 'calc(100vw - 24px)' }}
+      >
+        <Flex vertical gap={10}>
+          <Typography.Text type="secondary">
+            Khi gán vào một nhóm, các tài khoản sẽ tự động đồng bộ lịch kích hoạt và hết hạn của nhóm đó.
+          </Typography.Text>
+          <Select
+            style={{ width: '100%' }}
+            value={bulkAssignGroupValue}
+            onChange={(val) => setBulkAssignGroupValue(val)}
+            options={[
+              { label: 'Gỡ khỏi nhóm (Không thuộc nhóm)', value: 'none' },
+              ...tempGroups.map((g) => ({
+                label: `Nhóm: ${g.name}`,
+                value: g.id,
+              })),
+            ]}
+          />
+        </Flex>
+      </Modal>
     </Layout>
   );
 };
