@@ -613,19 +613,53 @@ export async function isTicketAdminTouched(
   return Boolean(adminReplies && adminReplies.length > 0);
 }
 
+export async function updatePublicUserFields(
+  adminClient: SupabaseClient,
+  userId: string,
+  fields: Record<string, unknown>
+): Promise<void> {
+  const keys = Object.keys(fields);
+  if (keys.length === 0) return;
+
+  try {
+    let { error } = await adminClient.from('users').update(fields).eq('id', userId);
+    if (error && isMissingSchemaError(error)) {
+      const safeFields = { ...fields };
+      delete safeFields.disabled_at;
+      delete safeFields.is_temporary;
+      if (Object.keys(safeFields).length === 0) return;
+      const retry = await adminClient.from('users').update(safeFields).eq('id', userId);
+      error = retry.error;
+    }
+  } catch {
+    // Graceful fallback if public.users has not been migrated yet
+  }
+}
+
 export async function updateSupportTicketSafely(
   adminClient: SupabaseClient,
   ticketId: string,
   payload: Record<string, unknown>,
-  markAdminTouched: boolean
+  markAdminTouched: boolean,
+  skipSelect = false
 ) {
   const base = {
     ...payload,
     updated_at: new Date().toISOString(),
   };
+  const updateBody = markAdminTouched ? { ...base, admin_touched: true } : base;
+
+  if (skipSelect) {
+    let res = await adminClient.from('support_tickets').update(updateBody).eq('id', ticketId);
+    if (res.error && markAdminTouched && isMissingSchemaError(res.error)) {
+      res = await adminClient.from('support_tickets').update(base).eq('id', ticketId);
+    }
+    return { data: null, error: res.error };
+  }
+
   let result = await adminClient
     .from('support_tickets')
-    .update(markAdminTouched ? { ...base, admin_touched: true } : base)
+    .update(updateBody)
     .eq('id', ticketId)
     .select('*')
     .single();

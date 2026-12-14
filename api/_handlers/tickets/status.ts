@@ -46,7 +46,7 @@ export default async function handler(
 
     const { data: ticket, error: ticketErr } = await supabaseAdmin
       .from('support_tickets')
-      .select('id, user_id')
+      .select('id, user_id, status, admin_touched')
       .eq('id', ticketId)
       .maybeSingle();
 
@@ -79,16 +79,22 @@ export default async function handler(
     }
 
     const markAdmin = ctx.role === 'admin';
-    const { error: updateErr } = await updateSupportTicketSafely(
-      supabaseAdmin,
-      ticket.id,
-      { status },
-      markAdmin
-    );
+    const statusChanged = ticket.status !== status;
+    const needsAdminFlag = markAdmin && !ticket.admin_touched;
 
-    if (updateErr) {
-      sendJson(res, 500, { error: `Không thể cập nhật trạng thái: ${updateErr.message}` });
-      return;
+    if (statusChanged || needsAdminFlag) {
+      const { error: updateErr } = await updateSupportTicketSafely(
+        supabaseAdmin,
+        ticket.id,
+        statusChanged ? { status } : {},
+        markAdmin,
+        true
+      );
+
+      if (updateErr) {
+        sendJson(res, 500, { error: `Không thể cập nhật trạng thái: ${updateErr.message}` });
+        return;
+      }
     }
 
     sendJson(res, 200, {

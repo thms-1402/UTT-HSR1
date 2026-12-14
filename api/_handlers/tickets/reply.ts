@@ -17,12 +17,15 @@ async function resolveAuthorizedReply(
   ctx: { role: string; user: { id: string } },
   actionLabel: 'chỉnh sửa' | 'xóa'
 ): Promise<
-  | { reply: { id: string; ticket_id: string; author_id: string }; ticket: { id: string; user_id: string; status: string } }
+  | {
+      reply: { id: string; ticket_id: string; author_id: string; message: string };
+      ticket: { id: string; user_id: string; status: string };
+    }
   | { statusCode: number; error: string }
 > {
   const { data: existingReply, error: replyErr } = await adminClient
     .from('ticket_replies')
-    .select('id, ticket_id, author_id')
+    .select('id, ticket_id, author_id, message')
     .eq('id', replyId)
     .maybeSingle();
 
@@ -62,24 +65,21 @@ async function updateTicketReplySafely(
   adminClient: ReturnType<typeof getSupabaseAdmin>,
   replyId: string,
   message: string
-) {
+): Promise<{ updatedAt: string; error: { message: string } | null }> {
   const nowIso = new Date().toISOString();
-  let result = await adminClient
+  let { error } = await adminClient
     .from('ticket_replies')
     .update({ message, updated_at: nowIso })
-    .eq('id', replyId)
-    .select('*')
-    .single();
+    .eq('id', replyId);
 
-  if (result.error && isMissingSchemaError(result.error)) {
-    result = await adminClient
+  if (error && isMissingSchemaError(error)) {
+    const retry = await adminClient
       .from('ticket_replies')
       .update({ message })
-      .eq('id', replyId)
-      .select('*')
-      .single();
+      .eq('id', replyId);
+    error = retry.error;
   }
-  return result;
+  return { updatedAt: nowIso, error };
 }
 
 export default async function handler(
@@ -182,7 +182,8 @@ export default async function handler(
         supabaseAdmin,
         ticket.id,
         { status: nextStatus },
-        markAdmin
+        markAdmin,
+        true
       );
 
       sendJson(res, 201, {
@@ -213,24 +214,38 @@ export default async function handler(
         return;
       }
 
-      const { data: updatedReply, error: updateErr } = await updateTicketReplySafely(
+      if (message === authRes.reply.message) {
+        sendJson(res, 200, {
+          ok: true,
+          id: authRes.reply.id,
+          message,
+          updated_at: new Date().toISOString(),
+          ...(ctx.role === 'admin' ? { adminTouched: true } : {}),
+        });
+        return;
+      }
+
+      const { updatedAt, error: updateErr } = await updateTicketReplySafely(
         supabaseAdmin,
         authRes.reply.id,
         message
       );
 
-      if (updateErr || !updatedReply) {
+      if (updateErr) {
         sendJson(res, 500, {
-          error: `Không thể cập nhật phản hồi: ${updateErr?.message || 'Lỗi không xác định'}`,
+          error: `Không thể cập nhật phản hồi: ${updateErr.message}`,
         });
         return;
       }
 
       const markAdmin = ctx.role === 'admin';
-      await updateSupportTicketSafely(supabaseAdmin, authRes.ticket.id, {}, markAdmin);
+      await updateSupportTicketSafely(supabaseAdmin, authRes.ticket.id, {}, markAdmin, true);
 
       sendJson(res, 200, {
-        reply: updatedReply,
+        ok: true,
+        id: authRes.reply.id,
+        message,
+        updated_at: updatedAt,
         ...(markAdmin ? { adminTouched: true } : {}),
       });
       return;
@@ -269,7 +284,7 @@ export default async function handler(
     }
 
     const markAdmin = ctx.role === 'admin';
-    await updateSupportTicketSafely(supabaseAdmin, authRes.ticket.id, {}, markAdmin);
+    await updateSupportTicketSafely(supabaseAdmin, authRes.ticket.id, {}, markAdmin, true);
 
     sendJson(res, 200, {
       ok: true,

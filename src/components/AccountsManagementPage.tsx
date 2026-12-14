@@ -201,6 +201,55 @@ function formatDateTime(iso?: string | null): string {
   return formatDateTimeGmt7(iso, { emptyValue: '—' });
 }
 
+function computeClientTempStatus(
+  rec: {
+    isRevoked?: boolean;
+    activationAt?: string | null;
+    expiresAt: string;
+    activatedAt?: string | null;
+  },
+  nowMs = Date.now()
+): TempAccountStatus {
+  if (rec.isRevoked) return 'revoked';
+  const expMs = new Date(rec.expiresAt).getTime();
+  if (Number.isNaN(expMs) || expMs <= nowMs) return 'expired';
+  if (rec.activationAt) {
+    const actMs = new Date(rec.activationAt).getTime();
+    if (!Number.isNaN(actMs) && nowMs < actMs) return 'pending_activation';
+  }
+  return rec.activatedAt ? 'active' : 'ready';
+}
+
+function useDebouncedValue<T>(value: T, delayMs = 350): T {
+  const [debounced, setDebounced] = useState(value);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebounced(value), delayMs);
+    return () => window.clearTimeout(timer);
+  }, [delayMs, value]);
+  return debounced;
+}
+
+function tempDtoToManagedAccount(t: TempAccountRecordDto): ManagedAccountItem {
+  return {
+    id: t.userId,
+    username: t.username,
+    fullName: t.displayName || t.username,
+    avatarUrl: '',
+    role: t.role,
+    phone: '',
+    email: '',
+    authProvider: 'temporary',
+    linkedProviders: [],
+    isTemporary: true,
+    isDisabled: false,
+    activeSessionCount: t.activeSessionCount ?? 0,
+    createdAt: t.createdAt,
+    lastSignInAt: t.lastSignInAt || '',
+    tempAccount: t,
+    tempStatus: t.status || computeClientTempStatus(t),
+  };
+}
+
 function renderTempStatusTag(status?: TempAccountStatus | null) {
   switch (status) {
     case 'pending_activation':
@@ -275,25 +324,48 @@ export const AccountsManagementPage: React.FC<AccountsManagementPageProps> = ({
   const [accounts, setAccounts] = useState<ManagedAccountItem[]>([]);
   const [tempAccounts, setTempAccounts] = useState<TempAccountRecordDto[]>([]);
   const [tempGroups, setTempGroups] = useState<TempAccountGroupDto[]>([]);
-  const [summary, setSummary] = useState<AccountsSummary>({
-    totalAccounts: 0,
-    adminCount: 0,
-    normalCount: 0,
-    disabledCount: 0,
-    tempActiveCount: 0,
-    tempPendingCount: 0,
-    tempExpiredCount: 0,
-    totalActiveSessions: 0,
-  });
 
-  // Filters for /accounts tab
+  const summary = useMemo<AccountsSummary>(() => {
+    let adminCount = 0;
+    let normalCount = 0;
+    let disabledCount = 0;
+    let totalActiveSessions = 0;
+    for (const a of accounts) {
+      if (a.role === 'admin') adminCount += 1;
+      else normalCount += 1;
+      if (a.isDisabled) disabledCount += 1;
+      totalActiveSessions += a.activeSessionCount || 0;
+    }
+    let tempActiveCount = 0;
+    let tempPendingCount = 0;
+    let tempExpiredCount = 0;
+    for (const t of tempAccounts) {
+      if (t.status === 'pending_activation') tempPendingCount += 1;
+      else if (t.status === 'expired' || t.status === 'revoked') tempExpiredCount += 1;
+      else tempActiveCount += 1;
+    }
+    return {
+      totalAccounts: accounts.length,
+      adminCount,
+      normalCount,
+      disabledCount,
+      tempActiveCount,
+      tempPendingCount,
+      tempExpiredCount,
+      totalActiveSessions,
+    };
+  }, [accounts, tempAccounts]);
+
+  // Filters for /accounts tab (debounced text search for instant typing on large tables)
   const [accountSearch, setAccountSearch] = useState('');
+  const debouncedAccountSearch = useDebouncedValue(accountSearch, 350);
   const [roleFilter, setRoleFilter] = useState<'all' | UserRole>('all');
   const [typeFilter, setTypeFilter] = useState<'all' | 'permanent' | 'temporary'>('all');
   const [stateFilter, setStateFilter] = useState<'all' | 'enabled' | 'disabled'>('all');
 
   // Filters for /accounts/temp tab
   const [tempSearch, setTempSearch] = useState('');
+  const debouncedTempSearch = useDebouncedValue(tempSearch, 350);
   const [tempStatusFilter, setTempStatusFilter] = useState<'all' | TempAccountStatus>('all');
   const [tempGroupFilter, setTempGroupFilter] = useState<'all' | 'ungrouped' | string>('all');
 
@@ -466,7 +538,6 @@ export const AccountsManagementPage: React.FC<AccountsManagementPageProps> = ({
       }
 
       setAccounts(accJson.accounts || []);
-      if (accJson.summary) setSummary(accJson.summary);
       setTempAccounts(tempJson.tempAccounts || []);
       setTempGroups(groupJson.groups || []);
     } catch (err) {
@@ -544,14 +615,37 @@ export const AccountsManagementPage: React.FC<AccountsManagementPageProps> = ({
         onUnauthorized();
         return;
       }
-      const data = (await res.json()) as { error?: string };
+      const data = (await res.json()) as {
+        error?: string;
+        account?: ManagedAccountItem & { password?: string };
+      };
       if (!res.ok) {
         throw new Error(data.error || 'Không thể tạo tài khoản.');
+      }
+      if (data.account) {
+        const createdItem: ManagedAccountItem = {
+          id: data.account.id,
+          username: data.account.username,
+          fullName: data.account.fullName,
+          avatarUrl: data.account.avatarUrl || '',
+          role: data.account.role,
+          phone: data.account.phone || '',
+          email: data.account.email || '',
+          authProvider: data.account.authProvider || 'google',
+          linkedProviders: data.account.linkedProviders || ['google'],
+          isTemporary: false,
+          isDisabled: false,
+          activeSessionCount: 0,
+          createdAt: data.account.createdAt || new Date().toISOString(),
+          lastSignInAt: '',
+          tempAccount: null,
+          tempStatus: null,
+        };
+        setAccounts((prev) => [createdItem, ...prev]);
       }
       message.success('Đã tạo tài khoản mới.');
       setCreateAccountOpen(false);
       createAccountForm.resetFields();
-      await fetchAllData();
     } catch (err) {
       message.error(err instanceof Error ? err.message : 'Tạo tài khoản thất bại.');
     } finally {
@@ -565,18 +659,52 @@ export const AccountsManagementPage: React.FC<AccountsManagementPageProps> = ({
     newPassword?: string;
   }) => {
     if (!editTarget) return;
+    const trimmedName = values.fullName.trim();
+    const trimmedPw = values.newPassword?.trim() || '';
+    const patchPayload: Record<string, unknown> = { userId: editTarget.id };
+    if (trimmedName !== editTarget.fullName) patchPayload.fullName = trimmedName;
+    if (values.role !== editTarget.role) patchPayload.role = values.role;
+    if (trimmedPw) patchPayload.newPassword = trimmedPw;
+
+    if (Object.keys(patchPayload).length === 1) {
+      setEditTarget(null);
+      return;
+    }
+
+    const target = editTarget;
+    const editedSelf = target.id === currentUser?.id;
+    const prevAccounts = accounts;
+    const prevTempAccounts = tempAccounts;
+
+    // Optimistic local state patch
+    setAccounts((prev) =>
+      prev.map((a) =>
+        a.id === target.id
+          ? {
+              ...a,
+              fullName: trimmedName,
+              role: values.role,
+              tempAccount: a.tempAccount
+                ? { ...a.tempAccount, displayName: trimmedName, role: values.role }
+                : null,
+            }
+          : a
+      )
+    );
+    setTempAccounts((prev) =>
+      prev.map((t) =>
+        t.userId === target.id ? { ...t, displayName: trimmedName, role: values.role } : t
+      )
+    );
+    setEditTarget(null);
     setSavingEdit(true);
+
     try {
       const res = await fetch('/api/accounts', {
         method: 'PATCH',
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          userId: editTarget.id,
-          fullName: values.fullName,
-          role: values.role,
-          newPassword: values.newPassword?.trim() || undefined,
-        }),
+        body: JSON.stringify(patchPayload),
       });
       if (res.status === 401) {
         onUnauthorized();
@@ -587,15 +715,12 @@ export const AccountsManagementPage: React.FC<AccountsManagementPageProps> = ({
         throw new Error(data.error || 'Không thể cập nhật tài khoản.');
       }
       message.success('Đã cập nhật thông tin tài khoản.');
-      const editedSelf = editTarget.id === currentUser?.id;
-      setEditTarget(null);
       if (editedSelf) {
         await onSelfUpdated?.();
       }
-      if (!editedSelf || values.role === 'admin') {
-        await fetchAllData();
-      }
     } catch (err) {
+      setAccounts(prevAccounts);
+      setTempAccounts(prevTempAccounts);
       message.error(err instanceof Error ? err.message : 'Cập nhật thất bại.');
     } finally {
       setSavingEdit(false);
@@ -603,8 +728,23 @@ export const AccountsManagementPage: React.FC<AccountsManagementPageProps> = ({
   };
 
   const handleToggleDisable = async (acc: ManagedAccountItem) => {
+    const nextDisabled = !acc.isDisabled;
+    const prevAccounts = accounts;
+
+    // Optimistic state update
+    setAccounts((prev) =>
+      prev.map((a) =>
+        a.id === acc.id
+          ? {
+              ...a,
+              isDisabled: nextDisabled,
+              activeSessionCount: nextDisabled ? 0 : a.activeSessionCount,
+            }
+          : a
+      )
+    );
+
     try {
-      const nextDisabled = !acc.isDisabled;
       const res = await fetch('/api/accounts', {
         method: 'PATCH',
         credentials: 'same-origin',
@@ -624,13 +764,38 @@ export const AccountsManagementPage: React.FC<AccountsManagementPageProps> = ({
           ? `Đã vô hiệu hóa tài khoản ${acc.username} và thu hồi phiên.`
           : `Đã kích hoạt lại tài khoản ${acc.username}.`
       );
-      await fetchAllData();
     } catch (err) {
+      setAccounts(prevAccounts);
       message.error(err instanceof Error ? err.message : 'Thao tác thất bại.');
     }
   };
 
   const handleDeleteAccount = async (userId: string) => {
+    const prevAccounts = accounts;
+    const prevTempAccounts = tempAccounts;
+    const prevTempGroups = tempGroups;
+    const deletedTemp = tempAccounts.find((t) => t.userId === userId);
+
+    // Optimistic removal from local state
+    setAccounts((prev) => prev.filter((a) => a.id !== userId));
+    setTempAccounts((prev) => prev.filter((t) => t.userId !== userId));
+    if (deletedTemp?.groupId) {
+      setTempGroups((prev) =>
+        prev.map((g) =>
+          g.id === deletedTemp.groupId
+            ? {
+                ...g,
+                memberCount: Math.max(0, g.memberCount - 1),
+                memberUserIds: (g.memberUserIds || []).filter((id) => id !== userId),
+              }
+            : g
+        )
+      );
+    }
+    if (sessionsTarget?.userId === userId) {
+      setSessionsTarget(null);
+    }
+
     try {
       const res = await fetch('/api/accounts', {
         method: 'DELETE',
@@ -647,11 +812,10 @@ export const AccountsManagementPage: React.FC<AccountsManagementPageProps> = ({
         throw new Error(data.error || 'Không thể xóa tài khoản.');
       }
       message.success('Đã xóa tài khoản khỏi hệ thống.');
-      if (sessionsTarget?.userId === userId) {
-        setSessionsTarget(null);
-      }
-      await fetchAllData();
     } catch (err) {
+      setAccounts(prevAccounts);
+      setTempAccounts(prevTempAccounts);
+      setTempGroups(prevTempGroups);
       message.error(err instanceof Error ? err.message : 'Xóa tài khoản thất bại.');
     }
   };
@@ -759,6 +923,7 @@ export const AccountsManagementPage: React.FC<AccountsManagementPageProps> = ({
         const data = (await res.json()) as {
           error?: string;
           tempAccount?: TempAccountRecordDto;
+          createdGroup?: TempAccountGroupDto;
           credentials?: {
             username: string;
             password: string;
@@ -770,6 +935,40 @@ export const AccountsManagementPage: React.FC<AccountsManagementPageProps> = ({
           throw new Error(data.error || 'Không thể tạo tài khoản tạm thời.');
         }
 
+        if (data.tempAccount) {
+          const createdTemp = data.tempAccount;
+          setTempAccounts((prev) => [createdTemp, ...prev]);
+          setAccounts((prev) => [tempDtoToManagedAccount(createdTemp), ...prev]);
+          if (data.createdGroup) {
+            const g = data.createdGroup;
+            setTempGroups((prev) => [
+              {
+                ...g,
+                status: computeClientTempStatus({ activationAt: g.activationAt, expiresAt: g.expiresAt }) === 'expired'
+                  ? 'expired'
+                  : computeClientTempStatus({ activationAt: g.activationAt, expiresAt: g.expiresAt }) === 'pending_activation'
+                    ? 'pending_activation'
+                    : 'active',
+                memberCount: 1,
+                memberUserIds: [createdTemp.userId],
+              },
+              ...prev,
+            ]);
+          } else if (createdTemp.groupId) {
+            setTempGroups((prev) =>
+              prev.map((g) =>
+                g.id === createdTemp.groupId
+                  ? {
+                      ...g,
+                      memberCount: g.memberCount + 1,
+                      memberUserIds: [...(g.memberUserIds || []), createdTemp.userId],
+                    }
+                  : g
+              )
+            );
+          }
+        }
+
         setTempModalMode(null);
         setCreatedCredentials({
           ...data.credentials,
@@ -777,41 +976,145 @@ export const AccountsManagementPage: React.FC<AccountsManagementPageProps> = ({
           expiresAt: data.tempAccount?.expiresAt || toGmt7Iso(values.expiresAt),
         });
         message.success('Đã tạo tài khoản tạm thời thành công.');
-        await fetchAllData();
       } else if (tempModalMode === 'edit' && editingTempTarget) {
-        const res = await fetch('/api/accounts/temp', {
-          method: 'PATCH',
-          credentials: 'same-origin',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            userId: editingTempTarget.userId,
-            displayName: values.displayName,
-            role: values.role,
-            groupId,
-            newGroupName: newGroupName || undefined,
-            activationAt: values.activationAt ? toGmt7Iso(values.activationAt) : null,
-            expiresAt: toGmt7Iso(values.expiresAt),
-            advancedSecurity: useAdvanced,
-            maxSessions: useAdvanced ? values.maxSessions : editingTempTarget.maxSessions,
-            sessionTtlMinutes: useAdvanced
-              ? values.sessionTtlMinutes
-              : editingTempTarget.sessionTtlMinutes,
-            note: values.note || '',
-            newPassword: values.newPassword?.trim() || undefined,
-          }),
-        });
-        if (res.status === 401) {
-          onUnauthorized();
+        const target = editingTempTarget;
+        const nextActIso = values.activationAt ? toGmt7Iso(values.activationAt) : null;
+        const nextExpIso = toGmt7Iso(values.expiresAt);
+        const nextDisplayName = values.displayName.trim() || target.displayName;
+        const nextMaxSessions = useAdvanced ? values.maxSessions : target.maxSessions;
+        const nextTtl = useAdvanced ? values.sessionTtlMinutes : target.sessionTtlMinutes;
+        const nextNote = (values.note || '').trim();
+        const trimmedPw = values.newPassword?.trim() || '';
+
+        const patchPayload: Record<string, unknown> = { userId: target.userId };
+        if (nextDisplayName !== target.displayName) patchPayload.displayName = nextDisplayName;
+        if (values.role !== target.role) patchPayload.role = values.role;
+        if (newGroupName) {
+          patchPayload.newGroupName = newGroupName;
+        } else if ((groupId ?? null) !== (target.groupId ?? null)) {
+          patchPayload.groupId = groupId;
+        }
+        if (nextActIso !== (target.activationAt ?? null)) patchPayload.activationAt = nextActIso;
+        if (nextExpIso !== target.expiresAt) patchPayload.expiresAt = nextExpIso;
+        if (useAdvanced !== Boolean(target.advancedSecurity)) {
+          patchPayload.advancedSecurity = useAdvanced;
+        }
+        if (nextMaxSessions !== target.maxSessions) patchPayload.maxSessions = nextMaxSessions;
+        if (nextTtl !== target.sessionTtlMinutes) patchPayload.sessionTtlMinutes = nextTtl;
+        if (nextNote !== target.note) patchPayload.note = nextNote;
+        if (trimmedPw) patchPayload.newPassword = trimmedPw;
+
+        if (Object.keys(patchPayload).length === 1) {
+          setTempModalMode(null);
+          setEditingTempTarget(null);
           return;
         }
-        const data = (await res.json()) as { error?: string };
-        if (!res.ok) {
-          throw new Error(data.error || 'Không thể cập nhật tài khoản tạm thời.');
-        }
-        message.success('Đã cập nhật cấu hình tài khoản tạm thời.');
+
+        const matchedGroup = groupId ? tempGroups.find((g) => g.id === groupId) : null;
+        const nextGroupName = newGroupName || matchedGroup?.name || '';
+        const optimisticTemp: TempAccountRecordDto = {
+          ...target,
+          displayName: nextDisplayName,
+          role: values.role,
+          groupId: newGroupName ? target.groupId : groupId,
+          groupName: nextGroupName,
+          activationAt: nextActIso,
+          expiresAt: nextExpIso,
+          advancedSecurity: useAdvanced,
+          maxSessions: nextMaxSessions,
+          sessionTtlMinutes: nextTtl,
+          note: nextNote,
+        };
+        optimisticTemp.status = computeClientTempStatus(optimisticTemp);
+
+        const prevTempAccounts = tempAccounts;
+        const prevAccounts = accounts;
+        const prevTempGroups = tempGroups;
+
+        setTempAccounts((prev) =>
+          prev.map((t) => (t.userId === target.userId ? optimisticTemp : t))
+        );
+        setAccounts((prev) =>
+          prev.map((a) =>
+            a.id === target.userId
+              ? {
+                  ...a,
+                  fullName: nextDisplayName,
+                  role: values.role,
+                  tempAccount: optimisticTemp,
+                  tempStatus: optimisticTemp.status || null,
+                }
+              : a
+          )
+        );
         setTempModalMode(null);
         setEditingTempTarget(null);
-        await fetchAllData();
+
+        try {
+          const res = await fetch('/api/accounts/temp', {
+            method: 'PATCH',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(patchPayload),
+          });
+          if (res.status === 401) {
+            onUnauthorized();
+            return;
+          }
+          const data = (await res.json()) as {
+            error?: string;
+            status?: TempAccountStatus;
+            groupId?: string | null;
+            groupName?: string;
+            createdGroup?: TempAccountGroupDto;
+            accessTokenLinkPath?: string;
+          };
+          if (!res.ok) {
+            throw new Error(data.error || 'Không thể cập nhật tài khoản tạm thời.');
+          }
+          if (data.createdGroup) {
+            const g = data.createdGroup;
+            const gStatus = computeClientTempStatus({
+              activationAt: g.activationAt,
+              expiresAt: g.expiresAt,
+            });
+            setTempGroups((prev) => [
+              {
+                ...g,
+                status:
+                  gStatus === 'expired'
+                    ? 'expired'
+                    : gStatus === 'pending_activation'
+                      ? 'pending_activation'
+                      : 'active',
+                memberCount: 1,
+                memberUserIds: [target.userId],
+              },
+              ...prev,
+            ]);
+          }
+          setTempAccounts((prev) =>
+            prev.map((t) =>
+              t.userId === target.userId
+                ? {
+                    ...t,
+                    ...(data.groupId !== undefined ? { groupId: data.groupId } : {}),
+                    ...(data.groupName !== undefined ? { groupName: data.groupName } : {}),
+                    ...(data.status ? { status: data.status } : {}),
+                    ...(data.accessTokenLinkPath
+                      ? { accessTokenLinkPath: data.accessTokenLinkPath }
+                      : {}),
+                  }
+                : t
+            )
+          );
+          message.success('Đã cập nhật cấu hình tài khoản tạm thời.');
+        } catch (err) {
+          setTempAccounts(prevTempAccounts);
+          setAccounts(prevAccounts);
+          setTempGroups(prevTempGroups);
+          throw err;
+        }
       }
     } catch (err) {
       message.error(err instanceof Error ? err.message : 'Thao tác thất bại.');
@@ -862,20 +1165,152 @@ export const AccountsManagementPage: React.FC<AccountsManagementPageProps> = ({
       return;
     }
 
+    const isEdit = groupModalMode === 'edit' && editingGroupTarget;
+    const nextName = values.name.trim();
+    const nextActIso = values.activationAt ? toGmt7Iso(values.activationAt) : null;
+    const nextExpIso = toGmt7Iso(values.expiresAt);
+    const nextNote = (values.note || '').trim();
+    const nextMembers = values.memberUserIds || [];
+
+    if (isEdit && editingGroupTarget) {
+      const target = editingGroupTarget;
+      const prevMembers =
+        target.memberUserIds ||
+        tempAccounts.filter((t) => t.groupId === target.id).map((t) => t.userId);
+      const membersSame =
+        prevMembers.length === nextMembers.length &&
+        prevMembers.every((id) => nextMembers.includes(id));
+
+      const patchPayload: Record<string, unknown> = { groupId: target.id };
+      if (nextName !== target.name) patchPayload.name = nextName;
+      if (nextActIso !== (target.activationAt ?? null)) patchPayload.activationAt = nextActIso;
+      if (nextExpIso !== target.expiresAt) patchPayload.expiresAt = nextExpIso;
+      if (nextNote !== (target.note || '')) patchPayload.note = nextNote;
+      if (!membersSame) patchPayload.memberUserIds = nextMembers;
+
+      if (Object.keys(patchPayload).length === 1) {
+        setGroupModalMode(null);
+        setEditingGroupTarget(null);
+        return;
+      }
+
+      const prevGroups = tempGroups;
+      const prevTempAccounts = tempAccounts;
+      const prevAccounts = accounts;
+      const nextMemberSet = new Set(nextMembers);
+      const removedSet = new Set(prevMembers.filter((id) => !nextMemberSet.has(id)));
+      const nextStatusRaw = computeClientTempStatus({
+        activationAt: nextActIso,
+        expiresAt: nextExpIso,
+      });
+      const nextGroupStatus: TempAccountGroupDto['status'] =
+        nextStatusRaw === 'expired'
+          ? 'expired'
+          : nextStatusRaw === 'pending_activation'
+            ? 'pending_activation'
+            : 'active';
+
+      // Optimistic local state patch
+      setTempGroups((prev) =>
+        prev.map((g) =>
+          g.id === target.id
+            ? {
+                ...g,
+                name: nextName,
+                activationAt: nextActIso,
+                expiresAt: nextExpIso,
+                note: nextNote,
+                status: nextGroupStatus,
+                memberCount: nextMembers.length,
+                memberUserIds: nextMembers,
+              }
+            : g
+        )
+      );
+      setTempAccounts((prev) =>
+        prev
+          .filter((t) => !removedSet.has(t.userId))
+          .map((t) => {
+            if (!nextMemberSet.has(t.userId)) return t;
+            const updated: TempAccountRecordDto = {
+              ...t,
+              groupId: target.id,
+              groupName: nextName,
+              activationAt: nextActIso,
+              expiresAt: nextExpIso,
+            };
+            updated.status = computeClientTempStatus(updated);
+            return updated;
+          })
+      );
+      setAccounts((prev) =>
+        prev
+          .filter((a) => !removedSet.has(a.id))
+          .map((a) => {
+            if (!nextMemberSet.has(a.id) || !a.tempAccount) return a;
+            const updated: TempAccountRecordDto = {
+              ...a.tempAccount,
+              groupId: target.id,
+              groupName: nextName,
+              activationAt: nextActIso,
+              expiresAt: nextExpIso,
+            };
+            const st = computeClientTempStatus(updated);
+            updated.status = st;
+            return { ...a, tempAccount: updated, tempStatus: st };
+          })
+      );
+      setGroupModalMode(null);
+      setEditingGroupTarget(null);
+      setSavingGroup(true);
+
+      try {
+        const res = await fetch('/api/accounts/temp-groups', {
+          method: 'PATCH',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(patchPayload),
+        });
+        if (res.status === 401) {
+          onUnauthorized();
+          return;
+        }
+        const data = (await res.json()) as {
+          error?: string;
+          syncedCount?: number;
+          deletedMemberCount?: number;
+        };
+        if (!res.ok) {
+          throw new Error(data.error || 'Không thể lưu nhóm tài khoản tạm thời.');
+        }
+        message.success(
+          `Đã cập nhật nhóm (${data.syncedCount ?? nextMembers.length} thành viên)${
+            data.deletedMemberCount ? ` và xóa ${data.deletedMemberCount} thành viên bị gỡ` : ''
+          }.`
+        );
+      } catch (err) {
+        setTempGroups(prevGroups);
+        setTempAccounts(prevTempAccounts);
+        setAccounts(prevAccounts);
+        message.error(err instanceof Error ? err.message : 'Thao tác nhóm thất bại.');
+      } finally {
+        setSavingGroup(false);
+      }
+      return;
+    }
+
     setSavingGroup(true);
     try {
-      const isEdit = groupModalMode === 'edit' && editingGroupTarget;
       const res = await fetch('/api/accounts/temp-groups', {
-        method: isEdit ? 'PATCH' : 'POST',
+        method: 'POST',
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          ...(isEdit ? { groupId: editingGroupTarget.id } : {}),
-          name: values.name,
-          activationAt: values.activationAt ? toGmt7Iso(values.activationAt) : null,
-          expiresAt: toGmt7Iso(values.expiresAt),
-          note: values.note || '',
-          memberUserIds: values.memberUserIds || [],
+          name: nextName,
+          activationAt: nextActIso,
+          expiresAt: nextExpIso,
+          note: nextNote,
+          memberUserIds: nextMembers,
         }),
       });
       if (res.status === 401) {
@@ -884,25 +1319,36 @@ export const AccountsManagementPage: React.FC<AccountsManagementPageProps> = ({
       }
       const data = (await res.json()) as {
         error?: string;
-        syncedCount?: number;
-        deletedMemberCount?: number;
+        group?: TempAccountGroupDto;
       };
       if (!res.ok) {
         throw new Error(data.error || 'Không thể lưu nhóm tài khoản tạm thời.');
       }
 
-      message.success(
-        isEdit
-          ? `Đã cập nhật nhóm (${data.syncedCount ?? 0} thành viên)${
-              data.deletedMemberCount
-                ? ` và xóa ${data.deletedMemberCount} thành viên bị gỡ`
-                : ''
-            }.`
-          : 'Đã tạo nhóm tài khoản tạm thời mới.'
-      );
+      if (data.group) {
+        const createdGrp = data.group;
+        const memberSet = new Set(nextMembers);
+        setTempGroups((prev) => [{ ...createdGrp, memberUserIds: nextMembers }, ...prev]);
+        if (memberSet.size > 0) {
+          setTempAccounts((prev) =>
+            prev.map((t) => {
+              if (!memberSet.has(t.userId)) return t;
+              const updated: TempAccountRecordDto = {
+                ...t,
+                groupId: createdGrp.id,
+                groupName: createdGrp.name,
+                activationAt: createdGrp.activationAt,
+                expiresAt: createdGrp.expiresAt,
+              };
+              updated.status = computeClientTempStatus(updated);
+              return updated;
+            })
+          );
+        }
+      }
+      message.success('Đã tạo nhóm tài khoản tạm thời mới.');
       setGroupModalMode(null);
       setEditingGroupTarget(null);
-      await fetchAllData();
     } catch (err) {
       message.error(err instanceof Error ? err.message : 'Thao tác nhóm thất bại.');
     } finally {
@@ -911,6 +1357,22 @@ export const AccountsManagementPage: React.FC<AccountsManagementPageProps> = ({
   };
 
   const handleDeleteTempGroup = async (groupId: string) => {
+    const prevGroups = tempGroups;
+    const prevTempAccounts = tempAccounts;
+    const prevAccounts = accounts;
+    const prevGroupFilter = tempGroupFilter;
+    const memberIdsToDelete = new Set(
+      tempAccounts.filter((t) => t.groupId === groupId).map((t) => t.userId)
+    );
+
+    // Optimistic delete of group & its members
+    setTempGroups((prev) => prev.filter((g) => g.id !== groupId));
+    setTempAccounts((prev) => prev.filter((t) => t.groupId !== groupId));
+    setAccounts((prev) => prev.filter((a) => !memberIdsToDelete.has(a.id)));
+    if (tempGroupFilter === groupId) {
+      setTempGroupFilter('all');
+    }
+
     try {
       const res = await fetch('/api/accounts/temp-groups', {
         method: 'DELETE',
@@ -929,11 +1391,11 @@ export const AccountsManagementPage: React.FC<AccountsManagementPageProps> = ({
       message.success(
         `Đã xóa nhóm và ${data.deletedMemberCount ?? 0} tài khoản thành viên trong nhóm.`
       );
-      if (tempGroupFilter === groupId) {
-        setTempGroupFilter('all');
-      }
-      await fetchAllData();
     } catch (err) {
+      setTempGroups(prevGroups);
+      setTempAccounts(prevTempAccounts);
+      setAccounts(prevAccounts);
+      setTempGroupFilter(prevGroupFilter);
       message.error(err instanceof Error ? err.message : 'Xóa nhóm thất bại.');
     }
   };
@@ -1063,9 +1525,12 @@ export const AccountsManagementPage: React.FC<AccountsManagementPageProps> = ({
         error?: string;
         createdCount?: number;
         failedCount?: number;
+        groupId?: string | null;
         groupName?: string;
+        createdGroup?: TempAccountGroupDto;
         activationAt?: string | null;
         expiresAt?: string;
+        tempAccounts?: TempAccountRecordDto[];
         credentialsList?: Array<{
           username: string;
           displayName: string;
@@ -1076,6 +1541,49 @@ export const AccountsManagementPage: React.FC<AccountsManagementPageProps> = ({
       };
       if (!res.ok || !data.credentialsList) {
         throw new Error(data.error || 'Tạo hàng loạt thất bại.');
+      }
+
+      if (data.tempAccounts && data.tempAccounts.length > 0) {
+        const createdList = data.tempAccounts;
+        setTempAccounts((prev) => [...createdList, ...prev]);
+        setAccounts((prev) => [...createdList.map(tempDtoToManagedAccount), ...prev]);
+        if (data.createdGroup) {
+          const g = data.createdGroup;
+          const gSt = computeClientTempStatus({
+            activationAt: g.activationAt,
+            expiresAt: g.expiresAt,
+          });
+          setTempGroups((prev) => [
+            {
+              ...g,
+              status:
+                gSt === 'expired'
+                  ? 'expired'
+                  : gSt === 'pending_activation'
+                    ? 'pending_activation'
+                    : 'active',
+              memberCount: createdList.length,
+              memberUserIds: createdList.map((c) => c.userId),
+            },
+            ...prev,
+          ]);
+        } else if (data.groupId) {
+          const gid = data.groupId;
+          setTempGroups((prev) =>
+            prev.map((g) =>
+              g.id === gid
+                ? {
+                    ...g,
+                    memberCount: g.memberCount + createdList.length,
+                    memberUserIds: [
+                      ...(g.memberUserIds || []),
+                      ...createdList.map((c) => c.userId),
+                    ],
+                  }
+                : g
+            )
+          );
+        }
       }
 
       setBulkTempOpen(false);
@@ -1096,7 +1604,6 @@ export const AccountsManagementPage: React.FC<AccountsManagementPageProps> = ({
         })),
         failed: (data.failed || []).map((f) => ({ label: f.username, error: f.error })),
       });
-      await fetchAllData();
     } catch (err) {
       message.error(err instanceof Error ? err.message : 'Tạo hàng loạt thất bại.');
     } finally {
@@ -1204,15 +1711,35 @@ export const AccountsManagementPage: React.FC<AccountsManagementPageProps> = ({
       const data = (await res.json()) as {
         error?: string;
         createdCount?: number;
-        accounts?: Array<{
-          username: string;
-          fullName: string;
-          password?: string;
-        }>;
+        accounts?: Array<ManagedAccountItem & { password?: string }>;
         failed?: Array<{ identifier: string; error: string }>;
       };
       if (!res.ok || !data.accounts) {
         throw new Error(data.error || 'Tạo nhiều tài khoản thất bại.');
+      }
+
+      const newItems: ManagedAccountItem[] = data.accounts
+        .filter((a) => Boolean(a.id))
+        .map((a) => ({
+          id: a.id,
+          username: a.username,
+          fullName: a.fullName,
+          avatarUrl: a.avatarUrl || '',
+          role: a.role || values.role,
+          phone: a.phone || '',
+          email: a.email || '',
+          authProvider: a.authProvider || 'google',
+          linkedProviders: a.linkedProviders || ['google'],
+          isTemporary: false,
+          isDisabled: false,
+          activeSessionCount: 0,
+          createdAt: a.createdAt || new Date().toISOString(),
+          lastSignInAt: '',
+          tempAccount: null,
+          tempStatus: null,
+        }));
+      if (newItems.length > 0) {
+        setAccounts((prev) => [...newItems, ...prev]);
       }
 
       setBulkRegularOpen(false);
@@ -1226,7 +1753,6 @@ export const AccountsManagementPage: React.FC<AccountsManagementPageProps> = ({
         })),
         failed: (data.failed || []).map((f) => ({ label: f.identifier, error: f.error })),
       });
-      await fetchAllData();
     } catch (err) {
       message.error(err instanceof Error ? err.message : 'Tạo nhiều tài khoản thất bại.');
     } finally {
@@ -1266,8 +1792,40 @@ export const AccountsManagementPage: React.FC<AccountsManagementPageProps> = ({
   };
 
   const handleToggleTempRevoke = async (rec: TempAccountRecordDto) => {
+    const nextRevoked = !rec.isRevoked;
+    const prevTempAccounts = tempAccounts;
+    const prevAccounts = accounts;
+    const nextStatus = computeClientTempStatus({ ...rec, isRevoked: nextRevoked });
+
+    // Optimistic state update
+    setTempAccounts((prev) =>
+      prev.map((t) =>
+        t.userId === rec.userId
+          ? {
+              ...t,
+              isRevoked: nextRevoked,
+              status: nextStatus,
+              activeSessionCount: nextRevoked ? 0 : t.activeSessionCount,
+            }
+          : t
+      )
+    );
+    setAccounts((prev) =>
+      prev.map((a) =>
+        a.id === rec.userId
+          ? {
+              ...a,
+              tempStatus: nextStatus,
+              activeSessionCount: nextRevoked ? 0 : a.activeSessionCount,
+              tempAccount: a.tempAccount
+                ? { ...a.tempAccount, isRevoked: nextRevoked, status: nextStatus }
+                : null,
+            }
+          : a
+      )
+    );
+
     try {
-      const nextRevoked = !rec.isRevoked;
       const res = await fetch('/api/accounts/temp', {
         method: 'PATCH',
         credentials: 'same-origin',
@@ -1278,17 +1836,24 @@ export const AccountsManagementPage: React.FC<AccountsManagementPageProps> = ({
         onUnauthorized();
         return;
       }
-      const data = (await res.json()) as { error?: string };
+      const data = (await res.json()) as { error?: string; status?: TempAccountStatus };
       if (!res.ok) {
         throw new Error(data.error || 'Không thể cập nhật trạng thái.');
+      }
+      if (data.status && data.status !== nextStatus) {
+        const srvStatus = data.status;
+        setTempAccounts((prev) =>
+          prev.map((t) => (t.userId === rec.userId ? { ...t, status: srvStatus } : t))
+        );
       }
       message.success(
         nextRevoked
           ? `Đã thu hồi tài khoản tạm thời ${rec.username}.`
           : `Đã mở lại tài khoản tạm thời ${rec.username}.`
       );
-      await fetchAllData();
     } catch (err) {
+      setTempAccounts(prevTempAccounts);
+      setAccounts(prevAccounts);
       message.error(err instanceof Error ? err.message : 'Thao tác thất bại.');
     }
   };
@@ -1316,7 +1881,19 @@ export const AccountsManagementPage: React.FC<AccountsManagementPageProps> = ({
       const fullUrl = `${window.location.origin}${data.accessTokenLinkPath}`;
       await handleCopyText(fullUrl, 'liên kết kích hoạt phiên');
       if (createDbSession) {
-        await Promise.all([loadUserSessions(userId), fetchAllData()]);
+        setAccounts((prev) =>
+          prev.map((a) =>
+            a.id === userId ? { ...a, activeSessionCount: (a.activeSessionCount || 0) + 1 } : a
+          )
+        );
+        setTempAccounts((prev) =>
+          prev.map((t) =>
+            t.userId === userId
+              ? { ...t, activeSessionCount: (t.activeSessionCount || 0) + 1, status: 'active' }
+              : t
+          )
+        );
+        await loadUserSessions(userId);
       }
     } catch (err) {
       message.error(err instanceof Error ? err.message : 'Lỗi tạo phiên.');
@@ -1327,7 +1904,34 @@ export const AccountsManagementPage: React.FC<AccountsManagementPageProps> = ({
 
   const handleRevokeSession = async (sessionId: string) => {
     if (!sessionsTarget) return;
+    const targetUserId = sessionsTarget.userId;
+    const prevSessions = sessionsList;
+    const prevAccounts = accounts;
+    const prevTempAccounts = tempAccounts;
+    const nowIso = new Date().toISOString();
+
+    // Optimistic local state patch
+    setSessionsList((prev) =>
+      prev.map((s) =>
+        s.id === sessionId ? { ...s, status: 'revoked', revokedAt: nowIso } : s
+      )
+    );
+    setAccounts((prev) =>
+      prev.map((a) =>
+        a.id === targetUserId
+          ? { ...a, activeSessionCount: Math.max(0, (a.activeSessionCount || 0) - 1) }
+          : a
+      )
+    );
+    setTempAccounts((prev) =>
+      prev.map((t) =>
+        t.userId === targetUserId
+          ? { ...t, activeSessionCount: Math.max(0, (t.activeSessionCount || 0) - 1) }
+          : t
+      )
+    );
     setSessionBusyId(sessionId);
+
     try {
       const res = await fetch('/api/accounts/sessions', {
         method: 'DELETE',
@@ -1344,8 +1948,10 @@ export const AccountsManagementPage: React.FC<AccountsManagementPageProps> = ({
         throw new Error(data.error || 'Không thể thu hồi phiên.');
       }
       message.success('Đã thu hồi phiên đăng nhập.');
-      await Promise.all([loadUserSessions(sessionsTarget.userId), fetchAllData()]);
     } catch (err) {
+      setSessionsList(prevSessions);
+      setAccounts(prevAccounts);
+      setTempAccounts(prevTempAccounts);
       message.error(err instanceof Error ? err.message : 'Thu hồi phiên thất bại.');
     } finally {
       setSessionBusyId(null);
@@ -1353,7 +1959,25 @@ export const AccountsManagementPage: React.FC<AccountsManagementPageProps> = ({
   };
 
   const handleRevokeAllSessions = async (userId: string) => {
+    const prevSessions = sessionsList;
+    const prevAccounts = accounts;
+    const prevTempAccounts = tempAccounts;
+    const nowIso = new Date().toISOString();
+
+    // Optimistic local state patch
+    setSessionsList((prev) =>
+      prev.map((s) =>
+        s.status === 'active' ? { ...s, status: 'revoked', revokedAt: nowIso } : s
+      )
+    );
+    setAccounts((prev) =>
+      prev.map((a) => (a.id === userId ? { ...a, activeSessionCount: 0 } : a))
+    );
+    setTempAccounts((prev) =>
+      prev.map((t) => (t.userId === userId ? { ...t, activeSessionCount: 0 } : t))
+    );
     setSessionBusyId('all');
+
     try {
       const res = await fetch('/api/accounts/sessions', {
         method: 'DELETE',
@@ -1370,8 +1994,10 @@ export const AccountsManagementPage: React.FC<AccountsManagementPageProps> = ({
         throw new Error(data.error || 'Không thể thu hồi phiên.');
       }
       message.success('Đã thu hồi toàn bộ phiên đang hoạt động.');
-      await Promise.all([loadUserSessions(userId), fetchAllData()]);
     } catch (err) {
+      setSessionsList(prevSessions);
+      setAccounts(prevAccounts);
+      setTempAccounts(prevTempAccounts);
       message.error(err instanceof Error ? err.message : 'Thu hồi phiên thất bại.');
     } finally {
       setSessionBusyId(null);
@@ -1379,7 +2005,7 @@ export const AccountsManagementPage: React.FC<AccountsManagementPageProps> = ({
   };
 
   const filteredAccounts = useMemo(() => {
-    const q = accountSearch.trim().toLowerCase();
+    const q = debouncedAccountSearch.trim().toLowerCase();
     return accounts.filter((a) => {
       if (roleFilter !== 'all' && a.role !== roleFilter) return false;
       if (typeFilter === 'permanent' && a.isTemporary) return false;
@@ -1392,10 +2018,10 @@ export const AccountsManagementPage: React.FC<AccountsManagementPageProps> = ({
       }
       return true;
     });
-  }, [accountSearch, accounts, roleFilter, stateFilter, typeFilter]);
+  }, [accounts, debouncedAccountSearch, roleFilter, stateFilter, typeFilter]);
 
   const filteredTempAccounts = useMemo(() => {
-    const q = tempSearch.trim().toLowerCase();
+    const q = debouncedTempSearch.trim().toLowerCase();
     return tempAccounts.filter((t) => {
       if (tempStatusFilter !== 'all' && t.status !== tempStatusFilter) return false;
       if (tempGroupFilter === 'ungrouped' && t.groupId) return false;
@@ -1412,7 +2038,7 @@ export const AccountsManagementPage: React.FC<AccountsManagementPageProps> = ({
       }
       return true;
     });
-  }, [tempAccounts, tempGroupFilter, tempSearch, tempStatusFilter]);
+  }, [debouncedTempSearch, tempAccounts, tempGroupFilter, tempStatusFilter]);
 
   const displayName = currentUser?.fullName || currentUser?.username || 'Admin';
   const avatarInitial = displayName.trim().charAt(0).toUpperCase() || 'A';

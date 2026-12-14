@@ -259,6 +259,130 @@ export async function saveTempAccountRecord(
   }
 }
 
+export async function patchTempAccountRecord(
+  adminClient: SupabaseClient,
+  authUser: User,
+  updatedRecord: TempAccountRecord,
+  prevRecord: TempAccountRecord,
+  opts?: { newPassword?: string }
+): Promise<void> {
+  const dbPatch: Record<string, unknown> = {};
+  if (updatedRecord.displayName !== prevRecord.displayName) {
+    dbPatch.display_name = updatedRecord.displayName;
+  }
+  if (updatedRecord.role !== prevRecord.role) {
+    dbPatch.role = updatedRecord.role;
+  }
+  if (updatedRecord.activationAt !== prevRecord.activationAt) {
+    dbPatch.activation_at = updatedRecord.activationAt;
+  }
+  if (updatedRecord.expiresAt !== prevRecord.expiresAt) {
+    dbPatch.expires_at = updatedRecord.expiresAt;
+  }
+  if (updatedRecord.activatedAt !== prevRecord.activatedAt) {
+    dbPatch.activated_at = updatedRecord.activatedAt;
+  }
+  if (updatedRecord.maxSessions !== prevRecord.maxSessions) {
+    dbPatch.max_sessions = updatedRecord.maxSessions;
+  }
+  if (updatedRecord.sessionTtlMinutes !== prevRecord.sessionTtlMinutes) {
+    dbPatch.session_ttl_minutes = updatedRecord.sessionTtlMinutes;
+  }
+  if (updatedRecord.isRevoked !== prevRecord.isRevoked) {
+    dbPatch.is_revoked = updatedRecord.isRevoked;
+  }
+  if (updatedRecord.note !== prevRecord.note) {
+    dbPatch.note = updatedRecord.note;
+  }
+  if (updatedRecord.advancedSecurity !== prevRecord.advancedSecurity) {
+    dbPatch.advanced_security = updatedRecord.advancedSecurity;
+  }
+  if (updatedRecord.groupId !== prevRecord.groupId) {
+    dbPatch.group_id = updatedRecord.groupId;
+  }
+  if (updatedRecord.groupName !== prevRecord.groupName) {
+    dbPatch.group_name = updatedRecord.groupName;
+  }
+
+  const hasFieldChanges = Object.keys(dbPatch).length > 0;
+  if (!hasFieldChanges && !opts?.newPassword) {
+    return;
+  }
+
+  const prevAppMeta = (authUser.app_metadata || {}) as Record<string, unknown>;
+  const prevUserMeta = (authUser.user_metadata || {}) as Record<string, unknown>;
+  const { error: authErr } = await adminClient.auth.admin.updateUserById(authUser.id, {
+    ...(opts?.newPassword ? { password: opts.newPassword } : {}),
+    ...(hasFieldChanges
+      ? {
+          app_metadata: {
+            ...prevAppMeta,
+            role: updatedRecord.role,
+            username: updatedRecord.username,
+            is_temporary: true,
+            temp_account: {
+              groupId: updatedRecord.groupId,
+              groupName: updatedRecord.groupName,
+              username: updatedRecord.username,
+              displayName: updatedRecord.displayName,
+              role: updatedRecord.role,
+              activationAt: updatedRecord.activationAt,
+              expiresAt: updatedRecord.expiresAt,
+              activatedAt: updatedRecord.activatedAt,
+              advancedSecurity: updatedRecord.advancedSecurity,
+              maxSessions: updatedRecord.maxSessions,
+              sessionTtlMinutes: updatedRecord.sessionTtlMinutes,
+              isRevoked: updatedRecord.isRevoked,
+              note: updatedRecord.note,
+              createdBy: updatedRecord.createdBy,
+              createdAt: updatedRecord.createdAt,
+            },
+          },
+          ...(updatedRecord.displayName !== prevRecord.displayName
+            ? {
+                user_metadata: {
+                  ...prevUserMeta,
+                  full_name: updatedRecord.displayName || updatedRecord.username,
+                },
+              }
+            : {}),
+        }
+      : {}),
+  });
+
+  if (authErr) {
+    throw new Error(`Không thể cập nhật dữ liệu tài khoản tạm thời: ${authErr.message}`);
+  }
+
+  if (!hasFieldChanges) return;
+
+  try {
+    let { error: updErr } = await adminClient
+      .from('temporary_accounts')
+      .update(dbPatch)
+      .eq('user_id', updatedRecord.userId);
+
+    if (updErr && isMissingSchemaError(updErr)) {
+      const basePatch = { ...dbPatch };
+      delete basePatch.advanced_security;
+      delete basePatch.group_id;
+      delete basePatch.group_name;
+      if (Object.keys(basePatch).length > 0) {
+        const retry = await adminClient
+          .from('temporary_accounts')
+          .update(basePatch)
+          .eq('user_id', updatedRecord.userId);
+        updErr = retry.error;
+      }
+    }
+    if (updErr && !isMissingSchemaError(updErr)) {
+      console.warn('temporary_accounts patch warning:', updErr.message);
+    }
+  } catch {
+    // Graceful fallback if table hasn't been migrated yet
+  }
+}
+
 export function computeTempAccountStatus(
   record: TempAccountRecord,
   nowMs = Date.now()
@@ -784,6 +908,65 @@ export async function createTempGroupRecord(
   const existingGroups = await loadFallbackTempGroups(adminClient);
   await saveFallbackTempGroups(adminClient, [newGroup, ...existingGroups]);
   return newGroup;
+}
+
+export async function findTempGroupById(
+  adminClient: SupabaseClient,
+  groupId: string
+): Promise<TempAccountGroupRecord | null> {
+  try {
+    const { data, error } = await adminClient
+      .from('temporary_account_groups')
+      .select('*')
+      .eq('id', groupId)
+      .maybeSingle();
+    if (!error && data) {
+      return mapDbGroupRowToRecord(data as Record<string, unknown>);
+    }
+  } catch {
+    // Fall back to metadata registry
+  }
+  const fallback = await loadFallbackTempGroups(adminClient);
+  return fallback.find((g) => g.id === groupId) || null;
+}
+
+export async function patchTempGroupFields(
+  adminClient: SupabaseClient,
+  currentGroup: TempAccountGroupRecord,
+  nextGroup: TempAccountGroupRecord
+): Promise<void> {
+  const dbPatch: Record<string, unknown> = {};
+  if (nextGroup.name !== currentGroup.name) dbPatch.name = nextGroup.name;
+  if (nextGroup.activationAt !== currentGroup.activationAt) {
+    dbPatch.activation_at = nextGroup.activationAt;
+  }
+  if (nextGroup.expiresAt !== currentGroup.expiresAt) dbPatch.expires_at = nextGroup.expiresAt;
+  if (nextGroup.note !== currentGroup.note) dbPatch.note = nextGroup.note;
+
+  if (Object.keys(dbPatch).length === 0) return;
+
+  try {
+    const { error } = await adminClient
+      .from('temporary_account_groups')
+      .update(dbPatch)
+      .eq('id', currentGroup.id);
+    if (!error) return;
+    if (!isMissingSchemaError(error)) {
+      throw new Error(`Không thể cập nhật nhóm tài khoản tạm thời: ${error.message}`);
+    }
+  } catch (err) {
+    if (err instanceof Error && !isMissingSchemaError({ message: err.message })) {
+      throw err;
+    }
+  }
+
+  const existingGroups = await loadFallbackTempGroups(adminClient);
+  const idx = existingGroups.findIndex((g) => g.id === nextGroup.id);
+  const next =
+    idx >= 0
+      ? existingGroups.map((g, i) => (i === idx ? nextGroup : g))
+      : [nextGroup, ...existingGroups];
+  await saveFallbackTempGroups(adminClient, next);
 }
 
 export async function updateTempGroupRecord(

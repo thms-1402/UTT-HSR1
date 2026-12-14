@@ -324,30 +324,39 @@ export default async function handler(
       }>(req);
 
       const ticketId = typeof body.ticketId === 'string' ? body.ticketId.trim() : '';
-      const subject = typeof body.subject === 'string' ? body.subject.trim() : '';
-      const category =
-        typeof body.category === 'string' && VALID_CATEGORIES.has(body.category)
-          ? body.category
-          : 'technical';
-      const description =
-        typeof body.description === 'string' ? body.description.trim() : '';
-
       if (!ticketId) {
         sendJson(res, 400, { error: 'Thiếu mã yêu cầu hỗ trợ.' });
         return;
       }
-      if (subject.length < 3 || subject.length > 140) {
+
+      const hasSubject = 'subject' in body;
+      const hasCategory = 'category' in body;
+      const hasDescription = 'description' in body;
+
+      const nextSubject = typeof body.subject === 'string' ? body.subject.trim() : '';
+      const nextCategory =
+        typeof body.category === 'string' && VALID_CATEGORIES.has(body.category)
+          ? body.category
+          : '';
+      const nextDescription =
+        typeof body.description === 'string' ? body.description.trim() : '';
+
+      if (hasSubject && (nextSubject.length < 3 || nextSubject.length > 140)) {
         sendJson(res, 400, { error: 'Tiêu đề yêu cầu phải từ 3 đến 140 ký tự.' });
         return;
       }
-      if (description.length < 5 || description.length > 4000) {
+      if (hasCategory && !nextCategory) {
+        sendJson(res, 400, { error: 'Phân loại yêu cầu không hợp lệ.' });
+        return;
+      }
+      if (hasDescription && (nextDescription.length < 5 || nextDescription.length > 4000)) {
         sendJson(res, 400, { error: 'Nội dung yêu cầu phải từ 5 đến 4000 ký tự.' });
         return;
       }
 
       const { data: ticket, error: ticketErr } = await supabaseAdmin
         .from('support_tickets')
-        .select('*')
+        .select('id, user_id, status, admin_touched, subject, category, description')
         .eq('id', ticketId)
         .maybeSingle();
 
@@ -374,25 +383,37 @@ export default async function handler(
         }
       }
 
-      const { data: updated, error: updateErr } = await updateSupportTicketSafely(
-        supabaseAdmin,
-        ticket.id,
-        { subject, category, description },
-        ctx.role === 'admin'
-      );
+      const patch: Record<string, string> = {};
+      if (hasSubject && nextSubject !== ticket.subject) patch.subject = nextSubject;
+      if (hasCategory && nextCategory !== ticket.category) patch.category = nextCategory;
+      if (hasDescription && nextDescription !== ticket.description) {
+        patch.description = nextDescription;
+      }
 
-      if (updateErr || !updated) {
-        sendJson(res, 500, {
-          error: `Không thể cập nhật yêu cầu: ${updateErr?.message || 'Lỗi không xác định'}`,
-        });
-        return;
+      const markAdmin = ctx.role === 'admin' && !ticket.admin_touched;
+      if (Object.keys(patch).length > 0 || markAdmin) {
+        const { error: updateErr } = await updateSupportTicketSafely(
+          supabaseAdmin,
+          ticket.id,
+          patch,
+          ctx.role === 'admin',
+          true
+        );
+
+        if (updateErr) {
+          sendJson(res, 500, {
+            error: `Không thể cập nhật yêu cầu: ${updateErr.message}`,
+          });
+          return;
+        }
       }
 
       sendJson(res, 200, {
-        ticket: {
-          ...updated,
-          adminTouched: ctx.role === 'admin' ? true : adminTouched,
-        },
+        ok: true,
+        id: ticket.id,
+        updated_at: new Date().toISOString(),
+        ...patch,
+        adminTouched: ctx.role === 'admin' ? true : adminTouched,
       });
       return;
     }

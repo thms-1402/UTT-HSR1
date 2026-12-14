@@ -9,6 +9,7 @@ import {
   resolveUsernameFromAuthUser,
   sendJson,
   syncPublicUserRow,
+  updatePublicUserFields,
   type UserRole,
   type VercelRequestLike,
 } from '../../_lib/authHelpers.js';
@@ -249,11 +250,24 @@ export default async function handler(
         }
 
         await syncPublicUserRow(supabaseAdmin, created.user, { forceRole: nextRole });
+        const nowIso = created.user.created_at || new Date().toISOString();
         return {
           id: created.user.id,
           username,
           fullName: fullName || username,
+          avatarUrl: '',
           role: nextRole,
+          phone,
+          email: googleEmail || '',
+          authProvider: phone ? ('zalo' as const) : ('google' as const),
+          linkedProviders: phone ? (['zalo'] as Array<'google' | 'zalo'>) : (['google'] as Array<'google' | 'zalo'>),
+          isTemporary: false,
+          isDisabled: false,
+          activeSessionCount: 0,
+          createdAt: nowIso,
+          lastSignInAt: '',
+          tempAccount: null,
+          tempStatus: null,
           password,
         };
       };
@@ -338,13 +352,16 @@ export default async function handler(
         return;
       }
 
-      const nextRole: UserRole =
-        body.role === 'admin' || body.role === 'normal'
-          ? body.role
-          : resolveUserRoleFromAuthUser(targetUser);
+      const prevAppMeta = (targetUser.app_metadata || {}) as Record<string, unknown>;
+      const prevUserMeta = (targetUser.user_metadata || {}) as Record<string, unknown>;
+      const prevRole = resolveUserRoleFromAuthUser(targetUser);
+      const prevDisabled = isUserDisabled(targetUser);
+      const prevFullName = String(prevUserMeta.full_name || resolveUsernameFromAuthUser(targetUser));
 
+      const nextRole: UserRole =
+        body.role === 'admin' || body.role === 'normal' ? body.role : prevRole;
       const nextDisabled =
-        typeof body.isDisabled === 'boolean' ? body.isDisabled : isUserDisabled(targetUser);
+        typeof body.isDisabled === 'boolean' ? body.isDisabled : prevDisabled;
 
       if (userId === ctx.user.id && nextDisabled) {
         sendJson(res, 400, { error: 'Không thể tự vô hiệu hóa tài khoản đang đăng nhập.' });
@@ -357,38 +374,55 @@ export default async function handler(
         return;
       }
 
-      const prevAppMeta = (targetUser.app_metadata || {}) as Record<string, unknown>;
-      const prevUserMeta = (targetUser.user_metadata || {}) as Record<string, unknown>;
       const nextFullName =
         typeof body.fullName === 'string' && body.fullName.trim()
           ? body.fullName.trim().slice(0, 80)
-          : String(prevUserMeta.full_name || resolveUsernameFromAuthUser(targetUser));
+          : prevFullName;
+
+      const roleChanged = nextRole !== prevRole;
+      const disabledChanged = nextDisabled !== prevDisabled;
+      const fullNameChanged = nextFullName !== prevFullName;
+      const passwordChanged = Boolean(newPassword);
+
+      if (!roleChanged && !disabledChanged && !fullNameChanged && !passwordChanged) {
+        sendJson(res, 200, { ok: true, id: userId });
+        return;
+      }
 
       const prevTemp = prevAppMeta.temp_account as Record<string, unknown> | undefined;
+      const shouldUpdateAppMeta = roleChanged || disabledChanged || (Boolean(prevTemp) && fullNameChanged);
 
       const { data: updatedRes, error: updateErr } = await supabaseAdmin.auth.admin.updateUserById(
         userId,
         {
-          ...(newPassword ? { password: newPassword } : {}),
-          ban_duration: nextDisabled ? '876000h' : 'none',
-          app_metadata: {
-            ...prevAppMeta,
-            role: nextRole,
-            is_disabled: nextDisabled,
-            ...(prevTemp
-              ? {
-                  temp_account: {
-                    ...prevTemp,
-                    displayName: nextFullName,
-                    role: nextRole,
-                  },
-                }
-              : {}),
-          },
-          user_metadata: {
-            ...prevUserMeta,
-            full_name: nextFullName,
-          },
+          ...(passwordChanged ? { password: newPassword } : {}),
+          ...(disabledChanged ? { ban_duration: nextDisabled ? '876000h' : 'none' } : {}),
+          ...(shouldUpdateAppMeta
+            ? {
+                app_metadata: {
+                  ...prevAppMeta,
+                  ...(roleChanged ? { role: nextRole } : {}),
+                  ...(disabledChanged ? { is_disabled: nextDisabled } : {}),
+                  ...(prevTemp && (fullNameChanged || roleChanged)
+                    ? {
+                        temp_account: {
+                          ...prevTemp,
+                          ...(fullNameChanged ? { displayName: nextFullName } : {}),
+                          ...(roleChanged ? { role: nextRole } : {}),
+                        },
+                      }
+                    : {}),
+                },
+              }
+            : {}),
+          ...(fullNameChanged
+            ? {
+                user_metadata: {
+                  ...prevUserMeta,
+                  full_name: nextFullName,
+                },
+              }
+            : {}),
         }
       );
 
@@ -399,29 +433,37 @@ export default async function handler(
         return;
       }
 
-      if (nextDisabled) {
+      if (disabledChanged && nextDisabled) {
         await revokeAllUserSessions(supabaseAdmin, userId);
       }
 
-      await syncPublicUserRow(supabaseAdmin, updatedRes.user, { forceRole: nextRole });
+      // Selective UPDATE by PK (WHERE id = userId), writing only changed columns
+      const userPatch: Record<string, unknown> = {};
+      if (fullNameChanged) userPatch.full_name = nextFullName;
+      if (roleChanged) userPatch.role = nextRole;
+      if (disabledChanged) userPatch.disabled_at = nextDisabled ? new Date().toISOString() : null;
+      await updatePublicUserFields(supabaseAdmin, userId, userPatch);
 
-      try {
-        await supabaseAdmin
-          .from('temporary_accounts')
-          .update({ display_name: nextFullName, role: nextRole })
-          .eq('user_id', userId);
-      } catch (e) {
-        void e;
+      if (prevTemp && (fullNameChanged || roleChanged)) {
+        const tempPatch: Record<string, unknown> = {};
+        if (fullNameChanged) tempPatch.display_name = nextFullName;
+        if (roleChanged) tempPatch.role = nextRole;
+        try {
+          await supabaseAdmin
+            .from('temporary_accounts')
+            .update(tempPatch)
+            .eq('user_id', userId);
+        } catch (e) {
+          void e;
+        }
       }
 
       sendJson(res, 200, {
         ok: true,
-        account: {
-          id: userId,
-          fullName: nextFullName,
-          role: nextRole,
-          isDisabled: nextDisabled,
-        },
+        id: userId,
+        ...(fullNameChanged ? { fullName: nextFullName } : {}),
+        ...(roleChanged ? { role: nextRole } : {}),
+        ...(disabledChanged ? { isDisabled: nextDisabled } : {}),
       });
       return;
     }

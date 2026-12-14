@@ -516,31 +516,108 @@ export function mountTicketsView(options: MountTicketsViewOptions): () => void {
       return;
     }
 
+    const isEdit = ticketModalMode === 'edit' && Boolean(editingTicketId);
+    if (isEdit && editingTicketId) {
+      const targetId = editingTicketId;
+      const orig = tickets.find((t) => t.id === targetId);
+      const patchPayload: Record<string, unknown> = { ticketId: targetId };
+      if (!orig || subject !== orig.subject) patchPayload.subject = subject;
+      if (!orig || formCategory !== orig.category) patchPayload.category = formCategory;
+      if (!orig || description !== orig.description) patchPayload.description = description;
+
+      if (orig && Object.keys(patchPayload).length === 1) {
+        ticketModalMode = null;
+        editingTicketId = null;
+        formSubject = '';
+        formCategory = 'technical';
+        formDesc = '';
+        render();
+        return;
+      }
+
+      const snapshotTickets = tickets;
+      const optimisticNow = new Date().toISOString();
+      tickets = tickets.map((t) =>
+        t.id === targetId
+          ? {
+              ...t,
+              subject,
+              category: formCategory,
+              description,
+              updated_at: optimisticNow,
+            }
+          : t
+      );
+      ticketModalMode = null;
+      editingTicketId = null;
+      formSubject = '';
+      formCategory = 'technical';
+      formDesc = '';
+      ticketFormError = null;
+      errorBanner = null;
+      render();
+
+      try {
+        const res = await fetch('/api/tickets', {
+          method: 'PATCH',
+          credentials: 'same-origin',
+          cache: 'no-store',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(patchPayload),
+        });
+        if (res.status === 401) {
+          onUnauthorized?.();
+          return;
+        }
+        const data = (await res.json()) as {
+          ok?: boolean;
+          code?: string;
+          error?: string;
+          id?: string;
+          updated_at?: string;
+          adminTouched?: boolean;
+        };
+        if (!res.ok) {
+          if (data.code === 'SCHEMA_NOT_INITIALIZED') {
+            schemaMissing = data.error || 'Dịch vụ hòm thư hỗ trợ hiện chưa sẵn sàng.';
+          }
+          throw new Error(data.error || 'Không thể cập nhật yêu cầu hỗ trợ.');
+        }
+
+        tickets = tickets.map((t) =>
+          t.id === targetId
+            ? {
+                ...t,
+                updated_at: data.updated_at || t.updated_at,
+                adminTouched:
+                  data.adminTouched !== undefined ? data.adminTouched : t.adminTouched,
+              }
+            : t
+        );
+      } catch (err) {
+        tickets = snapshotTickets;
+        errorBanner = err instanceof Error ? err.message : 'Không thể cập nhật yêu cầu hỗ trợ.';
+      } finally {
+        if (!destroyed) render();
+      }
+      return;
+    }
+
     submittingTicket = true;
     ticketFormError = null;
     render();
 
     try {
-      const isEdit = ticketModalMode === 'edit' && editingTicketId;
-      const payload = isEdit
-        ? {
-            ticketId: editingTicketId,
-            subject,
-            category: formCategory,
-            description,
-          }
-        : {
-            subject,
-            category: formCategory,
-            description,
-          };
-
       const res = await fetch('/api/tickets', {
-        method: isEdit ? 'PATCH' : 'POST',
+        method: 'POST',
         credentials: 'same-origin',
         cache: 'no-store',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
+        body: JSON.stringify({
+          subject,
+          category: formCategory,
+          description,
+        }),
       });
       if (res.status === 401) {
         onUnauthorized?.();
@@ -555,32 +632,12 @@ export function mountTicketsView(options: MountTicketsViewOptions): () => void {
         if (data.code === 'SCHEMA_NOT_INITIALIZED') {
           schemaMissing = data.error || 'Dịch vụ hòm thư hỗ trợ hiện chưa sẵn sàng.';
         }
-        throw new Error(
-          data.error ||
-            (isEdit ? 'Không thể cập nhật yêu cầu hỗ trợ.' : 'Không thể tạo yêu cầu hỗ trợ.')
-        );
+        throw new Error(data.error || 'Không thể tạo yêu cầu hỗ trợ.');
       }
 
-      if (isEdit) {
-        const updated = data.ticket;
-        tickets = tickets.map((t) =>
-          t.id === updated.id
-            ? {
-                ...t,
-                subject: updated.subject,
-                category: updated.category,
-                description: updated.description,
-                updated_at: updated.updated_at || new Date().toISOString(),
-                adminTouched:
-                  updated.adminTouched !== undefined ? updated.adminTouched : t.adminTouched,
-              }
-            : t
-        );
-      } else {
-        tickets = [data.ticket, ...tickets];
-        selectedId = data.ticket.id;
-        statusFilter = 'all';
-      }
+      tickets = [data.ticket, ...tickets];
+      selectedId = data.ticket.id;
+      statusFilter = 'all';
 
       ticketModalMode = null;
       editingTicketId = null;
@@ -599,9 +656,37 @@ export function mountTicketsView(options: MountTicketsViewOptions): () => void {
   const handleConfirmDeleteTarget = async () => {
     if (!deleteConfirmTarget || deletingTarget) return;
     const target = deleteConfirmTarget;
+    const snapshotTickets = tickets;
+    const snapshotSelectedId = selectedId;
 
-    deletingTarget = true;
+    // Optimistic delete on UI before waiting for DB
+    if (target.kind === 'ticket') {
+      tickets = tickets.filter((t) => t.id !== target.ticket.id);
+      if (selectedId === target.ticket.id) {
+        const remaining =
+          statusFilter === 'all' ? tickets : tickets.filter((t) => t.status === statusFilter);
+        selectedId = remaining[0]?.id ?? tickets[0]?.id ?? null;
+      }
+    } else {
+      tickets = tickets.map((t) =>
+        t.id === target.ticketId
+          ? {
+              ...t,
+              updated_at: new Date().toISOString(),
+              replies: t.replies.filter((r) => r.id !== target.reply.id),
+            }
+          : t
+      );
+      if (editingReplyId === target.reply.id) {
+        editingReplyId = null;
+        editReplyText = '';
+        editReplyError = null;
+      }
+    }
+
+    deleteConfirmTarget = null;
     deleteTargetError = null;
+    errorBanner = null;
     render();
 
     try {
@@ -621,13 +706,6 @@ export function mountTicketsView(options: MountTicketsViewOptions): () => void {
         if (!res.ok) {
           throw new Error(data.error || 'Không thể xóa yêu cầu.');
         }
-
-        tickets = tickets.filter((t) => t.id !== target.ticket.id);
-        if (selectedId === target.ticket.id) {
-          const remaining =
-            statusFilter === 'all' ? tickets : tickets.filter((t) => t.status === statusFilter);
-          selectedId = remaining[0]?.id ?? tickets[0]?.id ?? null;
-        }
       } else {
         const res = await fetch('/api/tickets/reply', {
           method: 'DELETE',
@@ -644,28 +722,16 @@ export function mountTicketsView(options: MountTicketsViewOptions): () => void {
         if (!res.ok) {
           throw new Error(data.error || 'Không thể xóa phản hồi.');
         }
-
-        tickets = tickets.map((t) =>
-          t.id === target.ticketId
-            ? {
-                ...t,
-                adminTouched: Boolean(data.adminTouched || t.adminTouched),
-                updated_at: new Date().toISOString(),
-                replies: t.replies.filter((r) => r.id !== target.reply.id),
-              }
-            : t
-        );
-        if (editingReplyId === target.reply.id) {
-          editingReplyId = null;
-          editReplyText = '';
-          editReplyError = null;
+        if (data.adminTouched) {
+          tickets = tickets.map((t) =>
+            t.id === target.ticketId ? { ...t, adminTouched: true } : t
+          );
         }
       }
-
-      deleteConfirmTarget = null;
-      errorBanner = null;
     } catch (err) {
-      deleteTargetError =
+      tickets = snapshotTickets;
+      selectedId = snapshotSelectedId;
+      errorBanner =
         err instanceof Error
           ? err.message
           : target.kind === 'ticket'
@@ -686,8 +752,34 @@ export function mountTicketsView(options: MountTicketsViewOptions): () => void {
       return;
     }
 
-    savingReplyEdit = true;
+    const parentTicket = tickets.find((t) => t.id === ticketId);
+    const prevReply = parentTicket?.replies.find((r) => r.id === replyId);
+    if (prevReply && prevReply.message === trimmed) {
+      editingReplyId = null;
+      editReplyText = '';
+      editReplyError = null;
+      render();
+      return;
+    }
+
+    const snapshotTickets = tickets;
+    const optimisticNow = new Date().toISOString();
+    tickets = tickets.map((t) =>
+      t.id === ticketId
+        ? {
+            ...t,
+            updated_at: optimisticNow,
+            replies: t.replies.map((r) =>
+              r.id === replyId ? { ...r, message: trimmed, updated_at: optimisticNow } : r
+            ),
+          }
+        : t
+    );
+
+    editingReplyId = null;
+    editReplyText = '';
     editReplyError = null;
+    errorBanner = null;
     render();
 
     try {
@@ -703,31 +795,31 @@ export function mountTicketsView(options: MountTicketsViewOptions): () => void {
         return;
       }
       const data = (await res.json()) as {
+        ok?: boolean;
         error?: string;
-        reply?: TicketReplyItem;
+        updated_at?: string;
         adminTouched?: boolean;
       };
-      if (!res.ok || !data.reply) {
+      if (!res.ok) {
         throw new Error(data.error || 'Không thể cập nhật phản hồi.');
       }
 
-      const updatedReply = data.reply;
       tickets = tickets.map((t) =>
         t.id === ticketId
           ? {
               ...t,
               adminTouched: Boolean(data.adminTouched || t.adminTouched),
-              updated_at: updatedReply.updated_at || new Date().toISOString(),
-              replies: t.replies.map((r) => (r.id === replyId ? updatedReply : r)),
+              updated_at: data.updated_at || t.updated_at,
+              replies: t.replies.map((r) =>
+                r.id === replyId ? { ...r, updated_at: data.updated_at || r.updated_at } : r
+              ),
             }
           : t
       );
-
-      editingReplyId = null;
-      editReplyText = '';
-      editReplyError = null;
-      errorBanner = null;
     } catch (err) {
+      tickets = snapshotTickets;
+      editingReplyId = replyId;
+      editReplyText = trimmed;
       editReplyError = err instanceof Error ? err.message : 'Cập nhật phản hồi thất bại.';
     } finally {
       savingReplyEdit = false;
@@ -791,8 +883,19 @@ export function mountTicketsView(options: MountTicketsViewOptions): () => void {
   };
 
   const handleStatusChange = async (ticketId: string, nextStatus: TicketStatus) => {
-    if (updatingStatus) return;
-    updatingStatus = true;
+    const current = tickets.find((t) => t.id === ticketId);
+    if (!current || current.status === nextStatus || updatingStatus) return;
+
+    const snapshotTickets = tickets;
+    tickets = tickets.map((t) =>
+      t.id === ticketId
+        ? {
+            ...t,
+            status: nextStatus,
+            updated_at: new Date().toISOString(),
+          }
+        : t
+    );
     errorBanner = null;
     render();
 
@@ -812,17 +915,11 @@ export function mountTicketsView(options: MountTicketsViewOptions): () => void {
       if (!res.ok) {
         throw new Error(data.error || 'Không thể cập nhật trạng thái.');
       }
-      tickets = tickets.map((t) =>
-        t.id === ticketId
-          ? {
-            ...t,
-            status: nextStatus,
-            adminTouched: Boolean(data.adminTouched || t.adminTouched),
-            updated_at: new Date().toISOString(),
-          }
-          : t
-      );
+      if (data.adminTouched) {
+        tickets = tickets.map((t) => (t.id === ticketId ? { ...t, adminTouched: true } : t));
+      }
     } catch (err) {
+      tickets = snapshotTickets;
       errorBanner = err instanceof Error ? err.message : 'Cập nhật trạng thái thất bại.';
     } finally {
       updatingStatus = false;

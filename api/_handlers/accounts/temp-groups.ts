@@ -10,14 +10,16 @@ import {
   deleteAccountCompletely,
   deleteTempGroupRecord,
   extractTempAccountFromAuthUser,
+  findTempGroupById,
   listAllAuthUsers,
   loadAllTempGroupRecords,
   mapDbTempRowToRecord,
   parseOptionalIsoDate,
+  patchTempAccountRecord,
+  patchTempGroupFields,
   requireAdminSession,
   revokeAllUserSessions,
   saveTempAccountRecord,
-  updateTempGroupRecord,
   type TempAccountGroupRecord,
   type TempAccountRecord,
 } from '../../_lib/tempAccountHelpers.js';
@@ -228,53 +230,15 @@ export default async function handler(
         return;
       }
 
-      const [authUsers, tempRowsRes, storedGroups] = await Promise.all([
-        listAllAuthUsers(supabaseAdmin),
-        supabaseAdmin
-          .from('temporary_accounts')
-          .select('*')
-          .then((r) => (r.error ? [] : r.data || [])),
-        loadAllTempGroupRecords(supabaseAdmin),
-      ]);
+      let currentGroup = await findTempGroupById(supabaseAdmin, groupId);
 
-      const dbTempById = new Map<string, TempAccountRecord>();
-      for (const row of tempRowsRes as Array<Record<string, unknown>>) {
-        const rec = mapDbTempRowToRecord(row);
-        dbTempById.set(rec.userId, rec);
-      }
-
-      let currentGroup: TempAccountGroupRecord | null =
-        storedGroups.find((g) => g.id === groupId) || null;
-
-      const tempEntries: Array<{ user: (typeof authUsers)[number]; rec: TempAccountRecord }> = [];
-      for (const u of authUsers) {
-        const rec = dbTempById.get(u.id) || extractTempAccountFromAuthUser(u);
-        if (!rec) continue;
-        tempEntries.push({ user: u, rec });
-        if (!currentGroup && rec.groupId === groupId) {
-          currentGroup = {
-            id: groupId,
-            name: rec.groupName || 'Nhóm tạm thời',
-            activationAt: rec.activationAt,
-            expiresAt: rec.expiresAt,
-            note: '',
-            createdBy: rec.createdBy,
-            createdAt: rec.createdAt,
-          };
-        }
-      }
-
-      if (!currentGroup) {
-        sendJson(res, 404, { error: 'Không tìm thấy nhóm tài khoản tạm thời.' });
-        return;
-      }
-
+      // Determine which fields changed before touching members
       const nextName =
         typeof body.name === 'string' && body.name.trim()
           ? body.name.trim().slice(0, 100)
-          : currentGroup.name;
+          : currentGroup?.name || 'Nhóm tạm thời';
 
-      let nextActivationAt = currentGroup.activationAt;
+      let nextActivationAt = currentGroup ? currentGroup.activationAt : null;
       if ('activationAt' in body) {
         const parsed = parseOptionalIsoDate(body.activationAt);
         if (parsed === 'invalid') {
@@ -282,9 +246,11 @@ export default async function handler(
           return;
         }
         nextActivationAt = parsed;
+      } else if (!currentGroup) {
+        nextActivationAt = null;
       }
 
-      let nextExpiresAt = currentGroup.expiresAt;
+      let nextExpiresAt = currentGroup ? currentGroup.expiresAt : '';
       if (typeof body.expiresAt === 'string') {
         const parsed = parseOptionalIsoDate(body.expiresAt);
         if (!parsed || parsed === 'invalid') {
@@ -296,6 +262,7 @@ export default async function handler(
 
       if (
         nextActivationAt &&
+        nextExpiresAt &&
         new Date(nextExpiresAt).getTime() <= new Date(nextActivationAt).getTime()
       ) {
         sendJson(res, 400, { error: 'Ngày hết hạn phải sau ngày kích hoạt.' });
@@ -303,15 +270,9 @@ export default async function handler(
       }
 
       const nextNote =
-        typeof body.note === 'string' ? body.note.trim().slice(0, 500) : currentGroup.note;
-
-      await updateTempGroupRecord(supabaseAdmin, {
-        ...currentGroup,
-        name: nextName,
-        activationAt: nextActivationAt,
-        expiresAt: nextExpiresAt,
-        note: nextNote,
-      });
+        typeof body.note === 'string'
+          ? body.note.trim().slice(0, 500)
+          : currentGroup?.note || '';
 
       const hasExplicitMembers = Array.isArray(body.memberUserIds);
       const explicitMemberSet = new Set(
@@ -319,6 +280,64 @@ export default async function handler(
           ? (body.memberUserIds || []).map((x) => String(x || '').trim()).filter(Boolean)
           : []
       );
+
+      // Load only if group was inferred from user metadata OR members need cascading updates
+      const nameChanged = Boolean(currentGroup && nextName !== currentGroup.name);
+      const scheduleChanged = Boolean(
+        currentGroup &&
+          (nextActivationAt !== currentGroup.activationAt ||
+            nextExpiresAt !== currentGroup.expiresAt)
+      );
+
+      let tempEntries: Array<{ user: Awaited<ReturnType<typeof listAllAuthUsers>>[number]; rec: TempAccountRecord }> = [];
+      if (!currentGroup || nameChanged || scheduleChanged || hasExplicitMembers) {
+        const [authUsers, tempRowsRes] = await Promise.all([
+          listAllAuthUsers(supabaseAdmin),
+          supabaseAdmin
+            .from('temporary_accounts')
+            .select('*')
+            .then((r) => (r.error ? [] : r.data || [])),
+        ]);
+        const dbTempById = new Map<string, TempAccountRecord>();
+        for (const row of tempRowsRes as Array<Record<string, unknown>>) {
+          const rec = mapDbTempRowToRecord(row);
+          dbTempById.set(rec.userId, rec);
+        }
+        for (const u of authUsers) {
+          const rec = dbTempById.get(u.id) || extractTempAccountFromAuthUser(u);
+          if (!rec) continue;
+          if (!currentGroup && rec.groupId === groupId) {
+            currentGroup = {
+              id: groupId,
+              name: rec.groupName || 'Nhóm tạm thời',
+              activationAt: rec.activationAt,
+              expiresAt: rec.expiresAt,
+              note: '',
+              createdBy: rec.createdBy,
+              createdAt: rec.createdAt,
+            };
+            if (!('activationAt' in body)) nextActivationAt = currentGroup.activationAt;
+            if (typeof body.expiresAt !== 'string') nextExpiresAt = currentGroup.expiresAt;
+          }
+          if (rec.groupId === groupId || (hasExplicitMembers && explicitMemberSet.has(rec.userId))) {
+            tempEntries.push({ user: u, rec });
+          }
+        }
+      }
+
+      if (!currentGroup) {
+        sendJson(res, 404, { error: 'Không tìm thấy nhóm tài khoản tạm thời.' });
+        return;
+      }
+
+      const finalGroup: TempAccountGroupRecord = {
+        ...currentGroup,
+        name: nextName,
+        activationAt: nextActivationAt,
+        expiresAt: nextExpiresAt,
+        note: nextNote,
+      };
+      await patchTempGroupFields(supabaseAdmin, currentGroup, finalGroup);
 
       let syncedCount = 0;
       let deletedMemberCount = 0;
@@ -336,14 +355,13 @@ export default async function handler(
             activationAt: nextActivationAt,
             expiresAt: nextExpiresAt,
           };
-          await saveTempAccountRecord(supabaseAdmin, user, updated);
+          await patchTempAccountRecord(supabaseAdmin, user, updated, rec);
           const st = computeTempAccountStatus(updated);
           if (st === 'pending_activation' || st === 'expired' || st === 'revoked') {
             await revokeAllUserSessions(supabaseAdmin, rec.userId);
           }
           syncedCount += 1;
         } else if (currentlyInGroup && hasExplicitMembers && !shouldBeInGroup) {
-          // Removed from group while editing => delete that member account as well
           if (rec.userId !== ctx.user.id) {
             await deleteAccountCompletely(supabaseAdmin, rec.userId);
             deletedMemberCount += 1;
@@ -352,17 +370,17 @@ export default async function handler(
       }
 
       sendJson(res, 200, {
-        group: {
-          ...currentGroup,
-          name: nextName,
-          activationAt: nextActivationAt,
-          expiresAt: nextExpiresAt,
-          note: nextNote,
-          status: computeGroupStatus(nextActivationAt, nextExpiresAt),
-          memberCount: syncedCount,
-        },
+        ok: true,
+        groupId,
+        status: computeGroupStatus(nextActivationAt, nextExpiresAt),
         syncedCount,
         deletedMemberCount,
+        ...(nextName !== currentGroup.name ? { name: nextName } : {}),
+        ...(nextActivationAt !== currentGroup.activationAt
+          ? { activationAt: nextActivationAt }
+          : {}),
+        ...(nextExpiresAt !== currentGroup.expiresAt ? { expiresAt: nextExpiresAt } : {}),
+        ...(nextNote !== currentGroup.note ? { note: nextNote } : {}),
       });
       return;
     }

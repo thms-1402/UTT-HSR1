@@ -3,7 +3,7 @@ import type { ServerResponse } from 'node:http';
 import {
   readJsonBody,
   sendJson,
-  syncPublicUserRow,
+  updatePublicUserFields,
   type UserRole,
   type VercelRequestLike,
 } from '../../_lib/authHelpers.js';
@@ -14,29 +14,29 @@ import {
   createTempGroupRecord,
   deleteAccountCompletely,
   extractTempAccountFromAuthUser,
+  findTempGroupById,
   getTempAccountForUser,
   listAllAuthUsers,
   loadActiveSessionsCountByUser,
-  loadAllTempGroupRecords,
   mapDbTempRowToRecord,
   parseOptionalIsoDate,
+  patchTempAccountRecord,
   requireAdminSession,
   revokeAllUserSessions,
-  saveTempAccountRecord,
   type TempAccountGroupRecord,
   type TempAccountRecord,
 } from '../../_lib/tempAccountHelpers.js';
 
 async function resolveGroupForAssignment(
   adminClient: Parameters<typeof listAllAuthUsers>[0],
-  existingUsers: Awaited<ReturnType<typeof listAllAuthUsers>>,
+  existingUsers: Awaited<ReturnType<typeof listAllAuthUsers>> | null,
   groupId: string
 ): Promise<TempAccountGroupRecord | null> {
-  const stored = await loadAllTempGroupRecords(adminClient);
-  const matched = stored.find((g) => g.id === groupId);
-  if (matched) return matched;
+  const byPk = await findTempGroupById(adminClient, groupId);
+  if (byPk) return byPk;
 
-  for (const u of existingUsers) {
+  const users = existingUsers ?? (await listAllAuthUsers(adminClient));
+  for (const u of users) {
     const rec = extractTempAccountFromAuthUser(u);
     if (rec && rec.groupId === groupId) {
       return {
@@ -176,6 +176,7 @@ export default async function handler(
         }
       }
 
+      let createdNewGroupDto: TempAccountGroupRecord | null = null;
       const newGroupName =
         typeof body.newGroupName === 'string' ? body.newGroupName.trim().slice(0, 100) : '';
       if (!groupId && newGroupName) {
@@ -190,6 +191,7 @@ export default async function handler(
           note,
           createdBy: ctx.user.id,
         });
+        createdNewGroupDto = createdGroup;
         groupId = createdGroup.id;
         groupName = createdGroup.name;
       }
@@ -300,6 +302,7 @@ export default async function handler(
           bulk: true,
           groupId,
           groupName,
+          ...(createdNewGroupDto ? { createdGroup: createdNewGroupDto } : {}),
           activationAt,
           expiresAt,
           createdCount: createdList.length,
@@ -362,7 +365,10 @@ export default async function handler(
         preCreateSession: Boolean(body.preCreateSession),
       });
 
-      sendJson(res, 201, single);
+      sendJson(res, 201, {
+        ...single,
+        ...(createdNewGroupDto ? { createdGroup: createdNewGroupDto } : {}),
+      });
       return;
     }
 
@@ -407,15 +413,15 @@ export default async function handler(
       let nextActivationAt = existing.activationAt;
       let nextExpiresAt = existing.expiresAt;
 
+      let createdNewGroupDto: TempAccountGroupRecord | null = null;
       if ('groupId' in body) {
         if (!body.groupId) {
           nextGroupId = null;
           nextGroupName = '';
         } else {
-          const grpUsers = await listAllAuthUsers(supabaseAdmin);
           const grp = await resolveGroupForAssignment(
             supabaseAdmin,
-            grpUsers,
+            null,
             String(body.groupId).trim()
           );
           if (!grp) {
@@ -461,6 +467,7 @@ export default async function handler(
           note: existing.note,
           createdBy: ctx.user.id,
         });
+        createdNewGroupDto = createdGroup;
         nextGroupId = createdGroup.id;
         nextGroupName = createdGroup.name;
       } else if ('groupId' in body && (!body.groupId || !nextGroupId)) {
@@ -477,9 +484,6 @@ export default async function handler(
       if (newPassword && newPassword.length < 6) {
         sendJson(res, 400, { error: 'Mật khẩu mới phải có ít nhất 6 ký tự.' });
         return;
-      }
-      if (newPassword) {
-        await supabaseAdmin.auth.admin.updateUserById(userId, { password: newPassword });
       }
 
       const nextRole: UserRole =
@@ -511,10 +515,18 @@ export default async function handler(
         isRevoked: typeof body.isRevoked === 'boolean' ? body.isRevoked : existing.isRevoked,
       };
 
-      const { data: refreshedUserRes } = await supabaseAdmin.auth.admin.getUserById(userId);
-      const userForSave = refreshedUserRes?.user || targetUser;
-      await saveTempAccountRecord(supabaseAdmin, userForSave, updatedRecord);
-      await syncPublicUserRow(supabaseAdmin, userForSave, { forceRole: nextRole });
+      await patchTempAccountRecord(supabaseAdmin, targetUser, updatedRecord, existing, {
+        ...(newPassword ? { newPassword } : {}),
+      });
+
+      const userPatch: Record<string, unknown> = {};
+      if (updatedRecord.displayName !== existing.displayName) {
+        userPatch.full_name = updatedRecord.displayName || updatedRecord.username;
+      }
+      if (updatedRecord.role !== existing.role) {
+        userPatch.role = updatedRecord.role;
+      }
+      await updatePublicUserFields(supabaseAdmin, userId, userPatch);
 
       // Revoke active sessions if revoked, expired, or pushed back into pending_activation
       const status = computeTempAccountStatus(updatedRecord);
@@ -523,13 +535,26 @@ export default async function handler(
       }
 
       sendJson(res, 200, {
-        tempAccount: {
-          ...updatedRecord,
-          status,
-          accessTokenLinkPath: `/auth?temp_token=${encodeURIComponent(
-            createTempAccessToken(updatedRecord, config)
-          )}`,
-        },
+        ok: true,
+        userId,
+        status,
+        ...(createdNewGroupDto ? { createdGroup: createdNewGroupDto } : {}),
+        ...(updatedRecord.groupId !== existing.groupId ? { groupId: updatedRecord.groupId } : {}),
+        ...(updatedRecord.groupName !== existing.groupName ? { groupName: updatedRecord.groupName } : {}),
+        ...(updatedRecord.activationAt !== existing.activationAt
+          ? { activationAt: updatedRecord.activationAt }
+          : {}),
+        ...(updatedRecord.expiresAt !== existing.expiresAt ? { expiresAt: updatedRecord.expiresAt } : {}),
+        ...(updatedRecord.isRevoked !== existing.isRevoked ? { isRevoked: updatedRecord.isRevoked } : {}),
+        ...(updatedRecord.expiresAt !== existing.expiresAt ||
+        updatedRecord.activationAt !== existing.activationAt ||
+        updatedRecord.advancedSecurity !== existing.advancedSecurity
+          ? {
+              accessTokenLinkPath: `/auth?temp_token=${encodeURIComponent(
+                createTempAccessToken(updatedRecord, config)
+              )}`,
+            }
+          : {}),
       });
       return;
     }
