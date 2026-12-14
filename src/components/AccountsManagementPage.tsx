@@ -22,6 +22,7 @@ import {
   Layout,
   Modal,
   Popconfirm,
+  Popover,
   QRCode,
   Radio,
   Result,
@@ -52,6 +53,7 @@ import {
   FileWordOutlined,
   FilterOutlined,
   FolderOutlined,
+  InfoCircleOutlined,
   KeyOutlined,
   LeftOutlined,
   LinkOutlined,
@@ -3172,6 +3174,114 @@ export const AccountsManagementPage: React.FC<AccountsManagementPageProps> = ({
     },
   ];
 
+  const renderQuickAccessSlide = (item: TempAccountRecordDto) => {
+    const fullUrl = `${window.location.origin}${item.accessTokenLinkPath || ''}`;
+    const infoContent = (
+      <div style={{ maxWidth: 290, fontSize: 12.5 }}>
+        <Flex vertical gap={6}>
+          <Flex justify="space-between" align="center" gap={12}>
+            <Typography.Text type="secondary">Trạng thái:</Typography.Text>
+            {renderTempStatusTag(item.status)}
+          </Flex>
+          <Flex justify="space-between" align="center" gap={12}>
+            <Typography.Text type="secondary">Vai trò:</Typography.Text>
+            <Tag
+              color={item.role === 'admin' ? 'geekblue' : 'default'}
+              style={{ marginInlineEnd: 0 }}
+            >
+              {item.role === 'admin' ? 'Quản trị viên' : 'Người dùng'}
+            </Tag>
+          </Flex>
+          {item.groupName && (
+            <Flex justify="space-between" align="center" gap={12}>
+              <Typography.Text type="secondary">Nhóm:</Typography.Text>
+              <Tag color="purple" icon={<FolderOutlined />} style={{ marginInlineEnd: 0 }}>
+                {item.groupName}
+              </Tag>
+            </Flex>
+          )}
+          <div>
+            <Typography.Text type="secondary">Kích hoạt (GMT+7): </Typography.Text>
+            <Typography.Text>
+              {item.activationAt
+                ? formatDateTime(item.activationAt)
+                : 'Bất kỳ lúc nào trước hạn'}
+            </Typography.Text>
+          </div>
+          <div>
+            <Typography.Text type="secondary">Hết hạn (GMT+7): </Typography.Text>
+            <Typography.Text>{formatDateTime(item.expiresAt)}</Typography.Text>
+          </div>
+          <div>
+            <Typography.Text type="secondary">Phiên truy cập: </Typography.Text>
+            <Typography.Text>
+              {item.advancedSecurity
+                ? `Tối đa ${item.maxSessions} phiên (${item.sessionTtlMinutes} phút/phiên)`
+                : 'Tự do đến lúc hết hạn'}
+            </Typography.Text>
+          </div>
+          {item.note && (
+            <div>
+              <Typography.Text type="secondary">Ghi chú: </Typography.Text>
+              <Typography.Text>{item.note}</Typography.Text>
+            </div>
+          )}
+        </Flex>
+      </div>
+    );
+
+    return (
+      <Flex vertical gap={14} align="center" style={{ padding: '4px 4px 8px 4px' }}>
+        <Space size={6} wrap style={{ justifyContent: 'center' }} align="center">
+          <Typography.Text strong style={{ fontSize: 15 }}>
+            {item.displayName || item.username}
+          </Typography.Text>
+          <Typography.Text code>{item.username}</Typography.Text>
+          <Popover
+            trigger="click"
+            placement="bottom"
+            title="Thông tin tài khoản"
+            content={infoContent}
+          >
+            <Tooltip title="Thông tin chi tiết tài khoản">
+              <Button
+                type="text"
+                size="small"
+                icon={<InfoCircleOutlined style={{ color: token.colorTextSecondary }} />}
+                aria-label={`Thông tin chi tiết của ${item.username}`}
+              />
+            </Tooltip>
+          </Popover>
+        </Space>
+
+        <div
+          style={{
+            background: '#ffffff',
+            padding: 14,
+            borderRadius: 12,
+            border: `1px solid ${token.colorBorderSecondary}`,
+            display: 'inline-flex',
+          }}
+        >
+          <QRCode value={fullUrl} size={200} bordered={false} />
+        </div>
+
+        <div style={{ width: '100%' }}>
+          <Space.Compact style={{ width: '100%' }}>
+            <Input readOnly value={fullUrl} />
+            <Button
+              type="primary"
+              icon={<CopyOutlined />}
+              onClick={() => void handleCopyText(fullUrl, `liên kết của ${item.username}`)}
+            >
+              Sao chép liên kết
+            </Button>
+          </Space.Compact>
+        </div>
+      </Flex>
+    );
+  };
+
   const renderTopHeader = () => (
     <header
       className="hsr-topbar"
@@ -5716,15 +5826,9 @@ export const AccountsManagementPage: React.FC<AccountsManagementPageProps> = ({
       <Modal
         open={quickAccessItems.length > 0}
         title={
-          <Space size={8}>
-            <QrcodeOutlined />
-            <span>
-              QR & Liên kết truy cập nhanh
-              {quickAccessItems.length > 1
-                ? ` (${quickAccessSlide + 1}/${quickAccessItems.length})`
-                : ''}
-            </span>
-          </Space>
+          quickAccessItems.length > 1
+            ? `QR & Liên kết truy cập nhanh (${quickAccessSlide + 1}/${quickAccessItems.length})`
+            : 'QR & Liên kết truy cập nhanh'
         }
         onCancel={() => {
           setQuickAccessItems([]);
@@ -5783,67 +5887,7 @@ export const AccountsManagementPage: React.FC<AccountsManagementPageProps> = ({
               ]
         }
       >
-        {quickAccessItems.length === 1 &&
-          (() => {
-            const item = quickAccessItems[0];
-            const fullUrl = `${window.location.origin}${item.accessTokenLinkPath || ''}`;
-            return (
-              <Flex vertical gap={12} align="center">
-                <div style={{ textAlign: 'center' }}>
-                  <Space size={6} wrap style={{ justifyContent: 'center' }}>
-                    <Typography.Text strong style={{ fontSize: 15 }}>
-                      {item.displayName || item.username}
-                    </Typography.Text>
-                    <Typography.Text code>{item.username}</Typography.Text>
-                    {renderTempStatusTag(item.status)}
-                  </Space>
-                  <div style={{ fontSize: 12, color: token.colorTextSecondary, marginTop: 4 }}>
-                    {item.activationAt
-                      ? `Kích hoạt: ${formatDateTime(item.activationAt)} · `
-                      : 'Kích hoạt bất kỳ lúc nào · '}
-                    Hết hạn: {formatDateTime(item.expiresAt)}
-                  </div>
-                </div>
-
-                {item.status === 'pending_activation' && (
-                  <Alert
-                    style={{ width: '100%' }}
-                    type="info"
-                    showIcon
-                    message={`Tài khoản sẽ mở khóa từ ${formatDateTime(item.activationAt)} (GMT+7).`}
-                  />
-                )}
-
-                <div
-                  style={{
-                    background: '#ffffff',
-                    padding: 14,
-                    borderRadius: 12,
-                    border: `1px solid ${token.colorBorderSecondary}`,
-                    display: 'inline-flex',
-                  }}
-                >
-                  <QRCode value={fullUrl} size={200} bordered={false} />
-                </div>
-
-                <div style={{ width: '100%' }}>
-                  <div style={{ marginBottom: 4, fontSize: 13 }}>
-                    <strong>Liên kết truy cập nhanh:</strong>
-                  </div>
-                  <Space.Compact style={{ width: '100%' }}>
-                    <Input readOnly value={fullUrl} />
-                    <Button
-                      type="primary"
-                      icon={<CopyOutlined />}
-                      onClick={() => void handleCopyText(fullUrl, 'liên kết truy cập nhanh')}
-                    >
-                      Sao chép liên kết
-                    </Button>
-                  </Space.Compact>
-                </div>
-              </Flex>
-            );
-          })()}
+        {quickAccessItems.length === 1 && renderQuickAccessSlide(quickAccessItems[0])}
 
         {quickAccessItems.length > 1 && (
           <Flex vertical gap={12}>
@@ -5873,73 +5917,9 @@ export const AccountsManagementPage: React.FC<AccountsManagementPageProps> = ({
               dots={false}
               afterChange={(idx) => setQuickAccessSlide(idx)}
             >
-              {quickAccessItems.map((item) => {
-                const fullUrl = `${window.location.origin}${item.accessTokenLinkPath || ''}`;
-                return (
-                  <div key={item.userId}>
-                    <Flex
-                      vertical
-                      gap={12}
-                      align="center"
-                      style={{ padding: '4px 4px 8px 4px' }}
-                    >
-                      <div style={{ textAlign: 'center' }}>
-                        <Space size={6} wrap style={{ justifyContent: 'center' }}>
-                          <Typography.Text strong style={{ fontSize: 15 }}>
-                            {item.displayName || item.username}
-                          </Typography.Text>
-                          <Typography.Text code>{item.username}</Typography.Text>
-                          {item.groupName && (
-                            <Tag color="purple" icon={<FolderOutlined />}>
-                              {item.groupName}
-                            </Tag>
-                          )}
-                          {renderTempStatusTag(item.status)}
-                        </Space>
-                        <div
-                          style={{
-                            fontSize: 12,
-                            color: token.colorTextSecondary,
-                            marginTop: 4,
-                          }}
-                        >
-                          {item.activationAt
-                            ? `Kích hoạt: ${formatDateTime(item.activationAt)} · `
-                            : 'Kích hoạt bất kỳ lúc nào · '}
-                          Hết hạn: {formatDateTime(item.expiresAt)}
-                        </div>
-                      </div>
-
-                      <div
-                        style={{
-                          background: '#ffffff',
-                          padding: 14,
-                          borderRadius: 12,
-                          border: `1px solid ${token.colorBorderSecondary}`,
-                          display: 'inline-flex',
-                        }}
-                      >
-                        <QRCode value={fullUrl} size={196} bordered={false} />
-                      </div>
-
-                      <div style={{ width: '100%' }}>
-                        <Space.Compact style={{ width: '100%' }}>
-                          <Input readOnly value={fullUrl} />
-                          <Button
-                            type="primary"
-                            icon={<CopyOutlined />}
-                            onClick={() =>
-                              void handleCopyText(fullUrl, `liên kết của ${item.username}`)
-                            }
-                          >
-                            Sao chép liên kết
-                          </Button>
-                        </Space.Compact>
-                      </div>
-                    </Flex>
-                  </div>
-                );
-              })}
+              {quickAccessItems.map((item) => (
+                <div key={item.userId}>{renderQuickAccessSlide(item)}</div>
+              ))}
             </Carousel>
             <Flex justify="center" gap={6} wrap="wrap">
               {quickAccessItems.map((item, idx) => (

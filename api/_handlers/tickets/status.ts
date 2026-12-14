@@ -46,7 +46,7 @@ export default async function handler(
 
     const { data: ticket, error: ticketErr } = await supabaseAdmin
       .from('support_tickets')
-      .select('id, user_id, status, admin_touched')
+      .select('id, user_id, status')
       .eq('id', ticketId)
       .maybeSingle();
 
@@ -80,9 +80,7 @@ export default async function handler(
 
     const markAdmin = ctx.role === 'admin';
     const statusChanged = ticket.status !== status;
-    const needsAdminFlag = markAdmin && !ticket.admin_touched;
-
-    if (statusChanged || needsAdminFlag) {
+    if (statusChanged || markAdmin) {
       const { error: updateErr } = await updateSupportTicketSafely(
         supabaseAdmin,
         ticket.id,
